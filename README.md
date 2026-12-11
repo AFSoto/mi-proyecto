@@ -41,12 +41,16 @@ just test-on-chain
 
 ## Off-chain: MeshJS
 
-The `off-chain/` directory contains the transaction building and submission logic written in TypeScript.
+The `off-chain/` directory contains the transaction building and submission logic written in TypeScript (MeshJS + the IOG ContractsLibrary `@contracts-library/meshjs`): create salary streams with their seal, claim, cancel early, recover, vesting tranches, the platform fee and the test token tUSD. See [`spec/stream.md`](spec/stream.md).
 
 ```bash
 just build-off-chain
-just test-off-chain
+just test-off-chain                       # unit tests (devnet e2e runs in just test-integration)
+just -f off-chain/Justfile info           # script hashes, addresses, policy ids
+just -f off-chain/Justfile --list         # create-stream, claim, cancel-early, mint-tusd, ...
 ```
+
+Configuration (wallet, public provider, platform fee, reference script) goes in `off-chain/.env` (gitignored); see [`off-chain/.env.example`](off-chain/.env.example).
 
 ## Devnet: Yaci DevKit
 

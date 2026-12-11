@@ -1,18 +1,18 @@
-# Off-chain component (MeshJS) — GiftCard
+# Off-chain component (MeshJS) — Streamflow para Cardano
 # Part of mi-proyecto
 #
-# @meshsdk/core is pinned exactly in package.json. Since 1.9.2, MeshWallet
-# caches the wallet's UTxOs for 10 s; on 2.x a transaction's submit() clears
-# that cache, as long as the wallet and the contract share one provider object
-# (see src/node.ts). Otherwise a transaction built right after another one
-# spends UTxOs that one already spent ("Unknown transaction input"). Re-run the
-# devnet integration test before bumping it.
+# Transactions for salary streams (`stream` validator, with seal and early
+# cancel), vesting tranches (ContractsLibrary `linear_vesting`), the platform
+# fee and the test token tUSD. Scripts come ONLY from ../blueprint/plutus.json;
+# the connection from ../.env (INDEXER_URL) or, when blank, from
+# BLOCKFROST_PROJECT_ID / DEMETER_API_KEY in off-chain/.env (see .env.example).
+#
+# @meshsdk/core and @contracts-library/meshjs are pinned exactly in
+# package.json: the library's linear_vesting must stay byte-identical to the
+# blueprint's (checked at runtime). Re-run the devnet tests before bumping.
 
-# Install dependencies only when needed — node_modules is missing, or
-# package.json changed since the last install. Keeps repeat runs fast and quiet
-# (no npm output at all when deps are already up to date). 
-#`--no-fund --no-audit --loglevel=error` trims npm's noise when it does run.
-# Delete node_modules (or `just clean`) to force a fresh install.
+# Install dependencies only when needed (node_modules missing or older than
+# package.json).
 _install:
     @if [ ! -d node_modules ] || [ package.json -nt node_modules ]; then npm install --no-fund --no-audit --loglevel=error; fi
 
@@ -20,23 +20,45 @@ _install:
 build: _install
     @npm run --silent build
 
+# Unit tests always; the devnet end-to-end suite runs when INDEXER_URL is set
+# (the devnet's `just test` exports it) and skips otherwise.
 test: _install
     @npm run --silent test
 
-# Status: show the loaded blueprint and whether the env is ready for txs.
+# Status: bundled blueprint and configuration.
 dev: _install
     npm run start
 
-# Create a gift card: mint a token and lock <lovelace> at the script address.
-# Submits to the local devnet if one is running (INDEXER_URL in ../.env), else
-# to Demeter (needs DEMETER_API_KEY). Needs MNEMONIC either way — see
-# .env.example.
-create token lovelace: _install
-    npx tsx src/cli.ts create {{token}} {{lovelace}}
+# Script hashes, addresses and policy ids (for the README / deployment).
+info: _install
+    @npm run --silent bundle-blueprint
+    npx tsx src/cli.ts info
 
-# Redeem the gift card produced by the create transaction <txhash>.
-redeem txhash: _install
-    npx tsx src/cli.ts redeem {{txhash}}
+# Publish the `stream` reference script (prints STREAM_REFERENCE_UTXO).
+deploy-reference: _install
+    npx tsx src/cli.ts deploy-reference
+
+# Mint test tUSD (units, 6 decimals) to the wallet or to the given addresses.
+[positional-arguments]
+mint-tusd amount *addresses: _install
+    npx tsx src/cli.ts mint-tusd "$@"
+
+# Create one stream of <amount> of <unit> ("lovelace" or policy+name) for <minutes>.
+create-stream beneficiary unit amount minutes: _install
+    npx tsx src/cli.ts create-stream "{{beneficiary}}" "{{unit}}" "{{amount}}" "{{minutes}}"
+
+# List genuine streams with live amounts.
+list: _install
+    npx tsx src/cli.ts list
+
+claim seal: _install
+    npx tsx src/cli.ts claim "{{seal}}"
+
+cancel-early seal beneficiary: _install
+    npx tsx src/cli.ts cancel-early "{{seal}}" "{{beneficiary}}"
+
+recover seal: _install
+    npx tsx src/cli.ts recover "{{seal}}"
 
 clean:
     @rm -rf node_modules dist

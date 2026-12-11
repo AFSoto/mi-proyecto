@@ -1,9 +1,13 @@
-// Library entry point. Re-exports the framework-agnostic core so the package
-// can be imported from a backend or a frontend:
+// Library entry point (framework-agnostic: safe for a browser frontend).
 //
-//   import { GiftCardContract, getGiftCardValidators } from "mi-proyecto-off-chain";
+//   import { StreamflowContract, sealName, viewAt } from "mi-proyecto-off-chain";
 //
-// Node-only helpers (reading the blueprint from disk, building a wallet from
-// environment variables) live behind the "mi-proyecto-off-chain/node"
-// subpath so they never reach a browser bundle.
-export * from "./contract.js";
+// Node-only helpers (reading .env, building a wallet from a mnemonic) live
+// behind the "mi-proyecto-off-chain/node" subpath.
+export * from "./blueprint.js";
+export * from "./datum.js";
+export * from "./fee.js";
+export * from "./math.js";
+export * from "./seal.js";
+export * from "./streamflow.js";
+export * from "./tusd.js";

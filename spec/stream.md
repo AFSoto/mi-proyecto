@@ -530,3 +530,70 @@ an over-budget transaction simply cannot be built.
 - **Datum:** never list the `stream` policy in `vesting`.
 - **Separate transactions** for creating streams and for closing sealed
   streams (one redeemer per policy). Respect the batch limits above.
+
+## Off-chain implementation (Stage 3)
+
+The checklist above is implemented in `off-chain/src/` (`streamflow.ts`,
+`seal.ts`, `datum.ts`, `math.ts`, `fee.ts`, `tusd.ts`). Details the code fixes
+that the rules above leave open:
+
+- **Time bounds.** "Now" becomes a slot: the `Claim` / `Cancel` lower bound
+  is the start of the slot containing "now" (`invalidBefore`), and the
+  amounts are computed at exactly that time, so the off-chain figures equal
+  the on-chain ones. A `Claim` is *final* (burns the seal, no continuation)
+  when that slot start is `>= end_time`. The `CancelEarly` upper bound is
+  the start `u` of the slot containing `min(now + 5 min, end_time - 1)`
+  (`invalidHereafter`, exclusive), and `owed` is computed at `u`; the
+  builder refuses when `u <= now` (the stream is over: use `Claim`).
+- **Amounts.** `vested` is the ContractsLibrary's own off-chain
+  `vestedQuantity` (bigint floor division), so the rounding is identical to
+  `linear.vested_quantity`.
+- **Stream value.** Each new stream holds exactly the listed totals plus its
+  seal; ada is raised to the output's min-ada when the listed ada total is
+  smaller (that surplus is unlisted, see "Unlisted value"). Partial-claim
+  continuations hold exactly `total - vested(lower)` (ada raised to min-ada).
+- **CancelEarly payout.** Sent to a beneficiary address given by the caller;
+  the builder checks that its payment credential is the datum's
+  `beneficiary` and that it is a base address (with a stake part), unless the
+  caller explicitly allows an enterprise address. Min-ada of the payout comes
+  from the company (wallet change).
+- **Recovery of unsealed UTxOs** is supported only for inline datums
+  off-chain (the contract also allows a datum hash).
+- **Reference script.** `stream` can be published once as a reference script
+  in an output locked by the native script `any []` (nobody can ever spend
+  it), and used by reference in every `stream` mint/spend.
+- **Tranches** are built with the ContractsLibrary MeshJS builders
+  (`lockParts`, `claimParts`) unchanged. This works because the blueprint's
+  `linear_vesting` is byte-identical to the library's validator (same hash
+  `22de5b9b…`); the off-chain checks that at runtime and refuses otherwise.
+- **Listing.** Streams: UTxOs at the stream address (no stake part) with
+  exactly one token of the seal policy, quantity 1, and an inline datum that
+  passes the creation rules. Tranches: inline well-formed datum and, for every
+  listed asset, `held >= total - vested(now)` (what the contract keeps locked
+  at `now`), so a tranche stays listed after partial claims while an
+  underfunded lock is hidden.
+- **What a seal does NOT prove (UI warnings).** The seal proves the stream was
+  funded as its datum says; it does not prove the assets are what they look
+  like, nor that the terms are fair. Views (`viewAt`) expose the policy id of
+  every asset, mark the configured tUSD (`TUSD_POLICY_ID`) and warn:
+  `lookalike-tusd` for any other token named "tUSD" (anyone can mint one), and
+  `short-recovery` when `recovery_time - end_time` is under 7 days (the company
+  can take back unclaimed earnings soon after the end). The web must show both.
+- **CancelEarly window.** The builder refuses when `u - now < 60 s`: such a
+  transaction would likely expire before reaching a block.
+
+## Platform fee (off-chain only)
+
+Every creation transaction built by the SDK (streams and tranches) adds one
+extra output of `PLATFORM_FEE_LOVELACE` to `PLATFORM_FEE_ADDRESS` (both in
+`off-chain/.env`; a blank address disables it; between 1 and 100 ada). **No validator
+checks it**: the contracts do not know the platform, so anyone building their
+own transaction can skip the fee. It is a business convention of this SDK and
+its web, not a protocol rule, and it never touches the streamed funds.
+
+## Test token tUSD
+
+`tUSD` is a test stablecoin for devnet and preprod only: a MeshJS native
+script policy "signed by the issuer key" (no Plutus, nothing in `on-chain/`).
+The issuer can mint any amount, so its policy id differs per issuer and per
+environment. It is not a real stablecoin.

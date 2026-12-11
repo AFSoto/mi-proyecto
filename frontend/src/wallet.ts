@@ -92,11 +92,101 @@ export function uniqueCredentials(addresses: readonly string[]): Credential[] {
   return out;
 }
 
+/**
+ * A wallet call that got no answer in time. Lace, for example, does not answer
+ * `getUtxos` until it has finished syncing, and asks the user to set collateral
+ * on `getCollateral`: without a limit the web would wait forever, silently.
+ */
+export class WalletTimeoutError extends Error {
+  constructor(readonly method: string, readonly ms: number) {
+    super(`WALLET_TIMEOUT: the wallet did not answer ${method} within ${Math.round(ms / 1000)} s`);
+    this.name = "WalletTimeoutError";
+  }
+}
+
+/** Per-method limits: reads are quick; signing waits for the person to approve. */
+export const WALLET_TIMEOUTS_MS: Record<string, number> = {
+  signTx: 15 * 60_000,
+  signData: 15 * 60_000,
+  submitTx: 2 * 60_000,
+  getCollateral: 2 * 60_000,
+};
+export const WALLET_READ_TIMEOUT_MS = 60_000;
+
+const CIP30_METHODS = [
+  "getNetworkId",
+  "getChangeAddress",
+  "getUtxos",
+  "getCollateral",
+  "getBalance",
+  "getUsedAddresses",
+  "getUnusedAddresses",
+  "getRewardAddresses",
+  "getExtensions",
+  "signTx",
+  "signData",
+  "submitTx",
+] as const;
+
+/** Which wallet calls are waiting for an answer (method names only, no data). */
+export type WalletActivity = { pending: string[] };
+type ActivityListener = (a: WalletActivity) => void;
+const pendingCalls = new Map<number, string>();
+const listeners = new Set<ActivityListener>();
+let callSeq = 0;
+const emitActivity = () => {
+  const a = { pending: [...pendingCalls.values()] };
+  for (const l of listeners) l(a);
+};
+export function subscribeWalletActivity(listener: ActivityListener): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+/**
+ * The same CIP-30 api with a time limit on every call. A call that does not
+ * answer in time rejects with WalletTimeoutError (the late answer is ignored).
+ * Calls keep their `this` (the original api object).
+ */
+export function withTimeouts(api: WalletApi, limits: Record<string, number> = WALLET_TIMEOUTS_MS, readMs = WALLET_READ_TIMEOUT_MS): WalletApi {
+  const wrapped: Record<string, unknown> = {};
+  const raw = api as unknown as Record<string, unknown>;
+  for (const method of CIP30_METHODS) {
+    const fn = raw[method];
+    if (typeof fn !== "function") continue;
+    const ms = limits[method] ?? readMs;
+    wrapped[method] = (...args: unknown[]) => {
+      const id = ++callSeq;
+      const started = Date.now();
+      pendingCalls.set(id, method);
+      emitActivity();
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const limit = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new WalletTimeoutError(method, ms)), ms);
+      });
+      return Promise.race([Promise.resolve().then(() => (fn as (...a: unknown[]) => unknown).apply(api, args)), limit]).finally(() => {
+        clearTimeout(timer);
+        pendingCalls.delete(id);
+        emitActivity();
+        // Timing only (no arguments or answers): helps tell which call is slow.
+        console.debug(`[wallet] ${method} ${Date.now() - started} ms`);
+      });
+    };
+  }
+  // Some wallets (older Lace) expose getCollateral only under `experimental`.
+  const exp = raw.experimental as Record<string, unknown> | undefined;
+  if (exp && typeof exp === "object" && typeof exp.getCollateral === "function") {
+    const inner = withTimeouts({ getCollateral: (exp.getCollateral as (...a: unknown[]) => unknown).bind(exp) } as unknown as WalletApi, limits, readMs);
+    wrapped.experimental = { getCollateral: (inner as unknown as Record<string, unknown>).getCollateral };
+  }
+  return wrapped as unknown as WalletApi;
+}
+
 /** Ask the wallet for access and read what the app needs. */
 export async function connectWallet(cardano: Record<string, unknown> | undefined, key: string): Promise<ConnectedWallet> {
   const w = cardano?.[key] as InjectedWallet | undefined;
   if (!w || typeof w.enable !== "function") throw new Error("WALLET_NOT_FOUND");
-  const api = (await (w.enable as () => Promise<WalletApi>)()) as WalletApi;
+  const api = withTimeouts((await (w.enable as () => Promise<WalletApi>)()) as WalletApi);
   return readWallet(key, typeof w.name === "string" ? w.name.slice(0, 40) : key, api);
 }
 

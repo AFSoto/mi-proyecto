@@ -8,7 +8,7 @@ import { resolveConfig, EXPLORER_TX, type AppConfig } from "./config";
 import { explainError } from "./errors";
 import { shorten } from "./format";
 import { createContract, createProvider, fetchReference, loadBlueprintScripts, signSubmitAndWait, type SendProgress } from "./session";
-import { checkNetwork, connectWallet, detectWallets, type ConnectedWallet, type DetectedWallet } from "./wallet";
+import { checkNetwork, connectWallet, detectWallets, subscribeWalletActivity, type ConnectedWallet, type DetectedWallet } from "./wallet";
 import { CreatePanel } from "./ui/CreatePanel";
 import { ContractsPanel } from "./ui/ContractsPanel";
 import { ErrorBox } from "./ui/common";
@@ -56,6 +56,22 @@ export function App() {
   const [connecting, setConnecting] = useState(false);
   const [tx, setTx] = useState<TxState | null>(null);
   const [tab, setTab] = useState<"create" | "mine">("mine");
+  // Wallet calls waiting for more than 3 s (e.g. Lace still syncing): shown so
+  // the screen never looks stuck without a reason.
+  const [slowWallet, setSlowWallet] = useState<string | null>(null);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const off = subscribeWalletActivity(({ pending }) => {
+      clearTimeout(timer);
+      if (pending.length === 0) return setSlowWallet(null);
+      const method = pending[0]!;
+      timer = setTimeout(() => setSlowWallet(method), 3000);
+    });
+    return () => {
+      clearTimeout(timer);
+      off();
+    };
+  }, []);
   const [refreshKey, setRefreshKey] = useState(0);
 
   const cfg = configResult.ok ? configResult.config : null;
@@ -231,6 +247,14 @@ export function App() {
             </div>
           )}
         </section>
+      )}
+
+      {slowWallet && (
+        <p className="banner warn" role="status">
+          {slowWallet === "signTx"
+            ? "Esperando tu firma en la billetera. Revisa la ventana de Lace/Eternl."
+            : `Esperando respuesta de la billetera (${slowWallet})… Abre Lace/Eternl: puede estar sincronizando o pidiendo una confirmación.`}
+        </p>
       )}
 
       {error && <ErrorBox error={error} onClose={() => setError(null)} />}

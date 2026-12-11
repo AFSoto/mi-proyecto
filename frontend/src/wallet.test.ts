@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { paymentCredentialOf } from "mi-proyecto-off-chain";
 
-import { checkNetwork, connectWallet, detectWallets, hasCredential, readWallet, toBech32, uniqueCredentials, type WalletApi } from "./wallet";
+import { checkNetwork, connectWallet, detectWallets, hasCredential, readWallet, subscribeWalletActivity, toBech32, uniqueCredentials, withTimeouts, WalletTimeoutError, type WalletApi } from "./wallet";
 import { enterpriseOf, freshAddress, toHex } from "./test/fixtures";
 
 const ICON = "data:image/png;base64,iVBORw0KGgo=";
@@ -71,5 +71,48 @@ describe("addresses and credentials", () => {
     await expect(connectWallet({}, "lace")).rejects.toThrow("WALLET_NOT_FOUND");
     const conn = await connectWallet({ lace: { name: "Lace", enable: async () => api } }, "lace");
     expect(conn.name).toBe("Lace");
+  });
+});
+
+describe("withTimeouts", () => {
+  it("passes answers through and keeps `this`", async () => {
+    const api = { tag: "lace", async getNetworkId(this: { tag: string }) { return this.tag === "lace" ? 0 : 9; } };
+    const w = withTimeouts(api as unknown as WalletApi);
+    await expect(w.getNetworkId()).resolves.toBe(0);
+  });
+
+  it("rejects with WalletTimeoutError when the wallet never answers (Lace still syncing)", async () => {
+    const never = () => new Promise<never>(() => {});
+    const w = withTimeouts({ getUtxos: never, getNetworkId: async () => 0 } as unknown as WalletApi, {}, 30);
+    const err = await w.getUtxos().catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(WalletTimeoutError);
+    expect((err as WalletTimeoutError).method).toBe("getUtxos");
+    expect(String((err as Error).message)).toContain("WALLET_TIMEOUT");
+  });
+
+  it("passes wallet errors through unchanged", async () => {
+    const w = withTimeouts({ signTx: async () => { throw Object.assign(new Error("user declined"), { code: 2 }); } } as unknown as WalletApi);
+    await expect(w.signTx("00")).rejects.toThrow("user declined");
+  });
+
+  it("wraps experimental.getCollateral too, and drops unknown members", async () => {
+    const never = () => new Promise<never>(() => {});
+    const w = withTimeouts({ experimental: { getCollateral: never }, evil: () => 1 } as unknown as WalletApi, {}, 30) as unknown as Record<string, any>;
+    expect(w.evil).toBeUndefined();
+    await expect(w.experimental.getCollateral()).rejects.toBeInstanceOf(WalletTimeoutError);
+  });
+
+  it("reports pending calls by method name", async () => {
+    let release!: (v: string) => void;
+    const w = withTimeouts({ getChangeAddress: () => new Promise<string>((r) => (release = r)) } as unknown as WalletApi);
+    const seen: string[][] = [];
+    const off = subscribeWalletActivity((a) => seen.push(a.pending));
+    const p = w.getChangeAddress();
+    await Promise.resolve(); // the wallet is called on the next microtask
+    release("addr");
+    await p;
+    off();
+    expect(seen[0]).toEqual(["getChangeAddress"]);
+    expect(seen.at(-1)).toEqual([]);
   });
 });

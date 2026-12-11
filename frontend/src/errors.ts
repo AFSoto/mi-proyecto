@@ -40,6 +40,14 @@ export function explainError(e: unknown, secrets: readonly string[] = []): { mes
   const m = (message: string) => ({ message, detail });
 
   if (text.includes("wallet_not_found")) return m("No se encontró la billetera. ¿Está instalada y desbloqueada?");
+  if (text.includes("wallet_timeout")) {
+    if (text.includes("getcollateral"))
+      return m("La billetera no entregó colateral a tiempo. En Lace ve a Configuración → Colateral y créalo (5 tADA); en Eternl actívalo en la configuración de la cuenta. Luego vuelve a intentar.");
+    if (text.includes("signtx")) return m("La billetera no respondió a la solicitud de firma. No se envió nada. Vuelve a intentar.");
+    if (text.includes("submittx"))
+      return m("La billetera tardó demasiado en enviar la transacción. Puede que sí se haya enviado: espera un par de minutos y refresca tus contratos antes de volver a intentar.");
+    return m("La billetera no respondió a tiempo. Abre Lace/Eternl, desbloquéala y espera a que termine de sincronizar en Preprod; luego vuelve a intentar. Si sigue igual, recarga la página y conecta de nuevo.");
+  }
   if (text.includes("sign_declined") || text.includes("user declined") || text.includes("user rejected") || text.includes("declined") || (code === 2 && text.includes("sign")))
     return m("Firma rechazada en la billetera. No se envió nada.");
   if (code === -3 || text.includes("refused") || text.includes("user canceled") || text.includes("user cancelled"))

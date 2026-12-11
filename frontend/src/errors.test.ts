@@ -27,4 +27,11 @@ describe("errors", () => {
     const e = { message: "submit failed", cause: { message: "BadInputsUTxO" } };
     expect(explainError(e).message).toMatch(/ya se gastaron/);
   });
+
+  it("explains wallet timeouts (sync, collateral, signing)", () => {
+    expect(explainError(new Error("WALLET_TIMEOUT: the wallet did not answer getUtxos within 60 s")).message).toMatch(/sincronizar/);
+    expect(explainError(new Error("WALLET_TIMEOUT: the wallet did not answer getCollateral within 120 s")).message).toMatch(/Colateral/);
+    expect(explainError(new Error("WALLET_TIMEOUT: the wallet did not answer signTx within 900 s")).message).toMatch(/firma/);
+    expect(explainError(new Error("WALLET_TIMEOUT: the wallet did not answer submitTx within 120 s")).message).toMatch(/refresca/);
+  });
 });

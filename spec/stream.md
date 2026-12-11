@@ -16,6 +16,11 @@ company can **stop the stream early** (`CancelEarly`): the worker is paid
 everything earned up to that moment and the company takes back only the part
 that has not been earned yet.
 
+Every genuine stream carries a **seal**: a token minted by the `stream`
+script itself, only when the stream is created fully funded and with a valid
+datum. `Claim` and `CancelEarly` refuse any UTxO without its seal, so a fake or
+underfunded UTxO at the script address is never treated as a stream.
+
 Vesting **tranches** for a project's team or investors use the same state, but
 with the library's validator as-is (`linear_vesting`), which has no early
 cancel: once locked, the tokens belong to the beneficiary on schedule.
@@ -34,8 +39,11 @@ the transaction). This is the library's `authorization.is_authorized`.
 ## Assets
 
 Any mix of ada and native tokens (for example the test stablecoin `tUSD`). Each
-listed asset unlocks on the same linear schedule. No token is minted by this
-protocol.
+listed asset unlocks on the same linear schedule.
+
+The protocol mints one token per stream: the **seal** (policy id = hash of
+the `stream` script, quantity 1, unique name). It is not money; it only proves
+that the UTxO is a genuine stream. See [Seal](#seal).
 
 Only the assets listed in the datum's `vesting` field are protected by the
 schedule. Ada that is not listed (for example the ~2 ada min-UTxO deposit of a
@@ -66,15 +74,22 @@ vested(T, t) = 0                                     if t <= start_time
 
 ## Validators
 
-### `stream` (spending, no parameters)
+### `stream` (mint + spend, no parameters)
 
-Redeemer `StreamRedeemer` (constructor indexes are part of the off-chain ABI):
+One multi-purpose validator: its `mint` handler issues and burns seals (see
+[Seal](#seal)), its `spend` handler guards the streams. Because it is the same
+script, the seal policy id is exactly the script hash: no parameter and no
+circular dependency.
+
+Every spend first requires: a datum, the own input found, and the own address
+being a script address (its hash = seal policy id). Then the spend redeemer
+`StreamRedeemer` (constructor indexes are part of the off-chain ABI):
 
 | Redeemer | Index | Who | Logic |
 |----------|-------|-----|-------|
-| `Claim` | 0 | worker | Library `linear.validate_claim`, unchanged. |
-| `Cancel` | 1 | company | Library `linear.validate_cancel`, unchanged (recovery after `recovery_time`). |
-| `CancelEarly` | 2 | company | New, `streamflow/cancel_early.validate_cancel_early`. |
+| `Claim` | 0 | worker | Library `linear.validate_claim` + seal rule. |
+| `Cancel` | 1 | company | Library `linear.validate_cancel` (recovery after `recovery_time`) + burn the seal if there is one. |
+| `CancelEarly` | 2 | company | New, `streamflow/cancel_early.validate_cancel_early` + seal required and burned. |
 
 `Claim` and `Cancel` use the same indexes as the library's `VestingRedeemer`.
 
@@ -90,6 +105,22 @@ Redeemer `StreamRedeemer` (constructor indexes are part of the off-chain ABI):
   the same address and datum, there must be at least `k` such outputs, each one
   holding the full remainder.
 - At or after `end_time`: no continuing output, the worker can take everything.
+- **Seal (ours).** The input holds exactly one seal (1 token of the script's
+  policy). Before `end_time` exactly one output holds it, and that output is a
+  continuation (same full address, same datum) whose only token of the policy
+  is this seal. At or after `end_time` the seal is burned (`-1`) in the same
+  transaction.
+
+How the library is reused despite the seal: the library's clean-continuation
+check rejects any unlisted token, and the seal is unlisted. We do **not** relax
+that check. We call `linear.validate_claim` unchanged, on a copy of the
+transaction whose outputs have the tokens of our own policy removed
+(`seal.without_seals`). Every other unlisted token is still rejected by the
+library. Our own tokens are checked separately and strictly: the seal of the
+spent input must be alone (quantity 1, no other seal) in exactly one
+continuation. A second seal cannot hide in that continuation (the "only token
+of the policy" rule), and a fresh seal can only be minted into its own new
+stream (see [Seal](#seal)).
 
 #### `Cancel` (library, recovery)
 
@@ -98,6 +129,11 @@ Redeemer `StreamRedeemer` (constructor indexes are part of the off-chain ABI):
 - The validity range is entirely after `recovery_time`.
 - No output is constrained (the company takes whatever is left, including
   vested but never claimed funds).
+- **Seal (ours).** If the input holds a seal, it must be burned in the same
+  transaction. If it holds **no** seal (a UTxO sent to the script by mistake),
+  `Cancel` is still allowed under the library rules: this is the rescue path,
+  so the locker named in that datum can recover it after `recovery_time`. More
+  than one token of the policy: rejected (cannot happen for real streams).
 
 #### `CancelEarly` (new)
 
@@ -127,6 +163,9 @@ All of the following must hold:
    stream the company adds that ada (from the stream's min-ada deposit or its
    wallet); it is not taken from the worker's `tUSD`.
 
+7. **Seal (ours).** The input holds exactly one seal, and it is burned in the
+   same transaction.
+
 Nothing else is constrained: the unearned part, unlisted tokens and unlisted ada
 go wherever the (authorized) company decides, normally back to itself.
 
@@ -134,6 +173,102 @@ go wherever the (authorized) company decides, normally back to itself.
 partial claims are taken into account. Example: total 1,000,000, the worker
 already claimed 200,000 (UTxO holds 800,000); at `u` half is vested, so the
 unearned part is 500,000 and the worker must get 800,000 - 500,000 = 300,000.
+
+## Seal
+
+### Minting policy (`stream` mint handler)
+
+Redeemer `SealRedeemer`:
+
+| Redeemer | Index | Fields | Use |
+|----------|-------|--------|-----|
+| `CreateStreams` | 0 | `seed: OutputReference` | Create 1 or more streams. |
+| `BurnSeals` | 1 | none | Burn seals (with `Claim` after the end, `CancelEarly`, `Cancel`). |
+
+**Seal name.** `seal_name(seed, i) = blake2b_256(seed.transaction_id ++
+int_to_bytes_be(seed.output_index, 2) ++ int_to_bytes_be(i, 2))` (32 bytes;
+`transaction_id` raw 32 bytes, then 2-byte big-endian output index, then
+2-byte big-endian stream index). The seed UTxO is spent in the creation
+transaction, and a UTxO can be spent only once, so no name can ever be minted
+twice.
+
+`CreateStreams { seed }` accepts only if:
+
+1. `seed` is one of the transaction inputs.
+2. The transaction mints `n >= 1` distinct names of this policy, each with
+   quantity **+1** and each equal to one of `seal_name(seed, 0) ..
+   seal_name(seed, n-1)`. No burning in the same transaction.
+3. For each minted seal, **exactly one output** contains it, and that output:
+   - is at this script (payment credential = own hash; the stake part is free),
+   - holds this seal and **no other** token of the policy (quantity 1),
+   - has an **inline** `VestingDatum` (a datum hash or a non-`VestingDatum`
+     fails),
+   - has a well-formed datum: `start_time < end_time < recovery_time`, a
+     **non-empty** bundle, strictly ascending (no duplicates), every
+     `total > 0`, and **no asset of the seal policy itself** in the bundle,
+   - is **fully funded**: for every listed asset, value `>= total`,
+   - holds nothing else than ada, listed assets and the seal,
+   - has no reference script.
+
+Why the bundle may not list the seal policy: otherwise a stream could list its
+own seal (`total: 1`) as its only asset and lock 1M ada unlisted. The UTxO
+"holds" the seal, so it would pass the funding rule, but on `CancelEarly` the
+worker would be owed 0 and the company would take everything; with
+`[ada, own seal]` partial claims would be blocked until the end (tests
+`create_vesting_lists_own_policy_fails`,
+`create_vesting_lists_ada_and_own_policy_fails`). A seal is never money.
+
+How it is checked (one pass, linear cost): the mint handler first checks the
+quantities (+1 each) and that the n minted names are exactly
+`seal_name(seed, 0..n-1)`; then it walks the outputs once. Every output holding
+a freshly minted seal must hold it alone and be a genuine new stream, and there
+must be exactly n such outputs. A fresh name has a total supply of 1 (it was
+never minted before and no input holds it), so the ledger's value balance
+makes those n outputs carry the n different seals. Outputs holding only OLD
+seals (continuations of streams claimed in the same transaction) are skipped
+by the mint handler and checked by the spend handler, so a partial `Claim` and
+a creation can share a transaction (test `claim_partial_plus_create_same_tx_ok`).
+
+Several streams can be created in one transaction (one seal and one output
+each); each output is checked on its own, so this adds no new attack surface.
+
+**Create and close never share a transaction.** The ledger gives one redeemer
+per policy in a transaction: `CreateStreams` accepts only `+1` quantities and
+`BurnSeals` only negative ones. So creating streams and closing sealed streams
+(`CancelEarly`, `Claim` after the end, `Cancel` of a sealed stream, which all
+burn) need two separate transactions (test
+`create_while_burning_existing_seal_fails`).
+
+`BurnSeals` accepts only if the transaction mints at least one token of the
+policy and **all** quantities are negative. Only the holder of a seal can burn
+it (ledger balance), and the holder is always the script, so a burn can only
+happen while a stream is being spent under the spend rules above.
+
+The datum's people are not checked at creation: anyone can create a stream
+with their own money. The off-chain shows a stream to a worker only if the
+worker is its `beneficiary`.
+
+### Life cycle
+
+```
+create (CreateStreams, +1)  ->  stream UTxO with seal
+partial Claim               ->  seal moves to the continuation (same datum)
+Claim after end_time        ->  seal burned (-1)
+CancelEarly                 ->  seal burned (-1)
+Cancel after recovery_time  ->  seal burned (-1)
+```
+
+The seal **never leaves the script**. Without that, a seal taken from a real
+stream could be put into a fake, unfunded UTxO and make it look genuine. Every
+exit is closed: a partial `Claim` must keep it alone in a funded continuation
+with the same datum, and every other path must burn it.
+
+What a seal guarantees: the UTxO was created with a valid datum and at least
+`total` of every listed asset, and since then only `Claim` (which leaves at
+least `total - vested(now)`) has taken value from it. So at any time
+`held >= total - vested(last claim time)`, and on `CancelEarly` the worker gets
+at least `vested(u) - vested(last claim time)`, which is exactly what was
+earned and not yet claimed.
 
 ### `linear_vesting` (spending, no parameters)
 
@@ -164,17 +299,28 @@ vesting that ends when the employee leaves), it creates the tranches at the
 
 ## Transactions
 
-### Create stream / tranches (no script runs)
+### Create streams (mint `CreateStreams`)
+
+| | |
+|---|---|
+| Inputs | Company wallet UTxOs, one of them chosen as the `seed`. |
+| Mint | `+1` of `seal_name(seed, i)` for `i = 0..n-1` under the `stream` policy, redeemer `CreateStreams { seed }`. The `stream` script (or a reference to it) is attached as the minting script. |
+| Outputs | Stream `i`: at the `stream` address, inline `VestingDatum`, value = `total` of each listed asset + min-ada + seal `i`. Optionally the protocol fee output. |
+
+The chain now checks the datum and the funding of `stream` UTxOs at creation
+(see [Seal](#seal)). A UTxO sent to the address without minting a seal is not a
+stream.
+
+### Create tranches (no script runs)
 
 | | |
 |---|---|
 | Inputs | Company wallet UTxOs. |
-| Outputs | One UTxO per stream or tranche at the `stream` (or `linear_vesting`) address, inline `VestingDatum`, holding at least `total` of each listed asset plus min-ada. Optionally the protocol fee output. |
+| Outputs | One UTxO per tranche at the `linear_vesting` address, inline `VestingDatum`, holding at least `total` of each listed asset plus min-ada. |
 
-The builder MUST enforce `start_time < end_time < recovery_time`, a sorted
-bundle with `total > 0`, an inline datum, and no unlisted tokens. **The chain
-does not check this** (library design). A wrong datum can lock funds forever
-(for example `start_time >= end_time`).
+For tranches the builder MUST enforce `start_time < end_time < recovery_time`,
+a sorted bundle with `total > 0`, an inline datum and no unlisted tokens. **The
+chain does not check this** for `linear_vesting` (library design).
 
 ### Claim
 
@@ -183,7 +329,8 @@ does not check this** (library design). A wrong datum can lock funds forever
 | Inputs | The stream UTxO(s), redeemer `Claim`. |
 | Validity | Lower bound = "now" (finite). |
 | Signers | Worker. |
-| Outputs | Before the end: continuation(s) with the same datum holding the remainder. The rest to the worker. |
+| Mint | After the end only: `-1` of the seal, redeemer `BurnSeals`. |
+| Outputs | Before the end: per stream, one continuation with the same datum holding the remainder **and its seal**. The rest to the worker. |
 
 ### Cancel early
 
@@ -192,6 +339,7 @@ does not check this** (library design). A wrong datum can lock funds forever
 | Inputs | The stream UTxO(s), redeemer `CancelEarly`. |
 | Validity | Finite upper bound `u`, strictly before `end_time`. The off-chain sets `u` a little after the current time (for example +5 min). |
 | Signers | Company. |
+| Mint | `-1` of each cancelled stream's seal, redeemer `BurnSeals`. |
 | Outputs | Per input: one payout to the worker tagged with that input's `OutputReference` as inline datum, holding at least `owed`. The rest to the company. |
 
 ### Recover (after `recovery_time`)
@@ -201,6 +349,7 @@ does not check this** (library design). A wrong datum can lock funds forever
 | Inputs | The stream UTxO(s), redeemer `Cancel`. |
 | Validity | Lower bound `> recovery_time`. |
 | Signers | Company. |
+| Mint | `-1` of the seal, redeemer `BurnSeals` (nothing for an unsealed UTxO). |
 | Outputs | Free. |
 
 ## Security decisions, in plain words
@@ -250,6 +399,13 @@ does not check this** (library design). A wrong datum can lock funds forever
 11. **Inline datum only.** Both `Claim` (library) and `CancelEarly` reject a
     stream UTxO whose datum is only a hash, so every stream is read the same
     way.
+12. **Only genuine streams count (seal).** A stream is created by minting a
+    seal, and the chain mints it only if the datum is valid and all the money is
+    deposited. `Claim` and `CancelEarly` reject a UTxO without the seal, or with
+    a look-alike token from another policy. The seal can never leave the script
+    (it follows the money or is burned), so it cannot be moved onto a fake
+    UTxO. This closes the "underfunded or fake stream pays the worker nothing
+    on cancel" problem.
 
 ## Invariants
 
@@ -267,21 +423,32 @@ does not check this** (library design). A wrong datum can lock funds forever
 5. **S5 One payout per stream.** Every `CancelEarly` input is paid by an output
    tagged with its own `OutputReference`; distinct inputs never share a payout.
 6. **S6 Immutable schedule.** The datum never changes (library I3).
+7. **S7 Seal integrity.** Every token of the `stream` policy is, at all times,
+   either alone in a stream UTxO at the script (quantity 1, with the datum it
+   was created with) or burned. A sealed UTxO was created fully funded with a
+   well-formed datum and has since only lost what `Claim` allowed.
 
 ## Known limitations and open points
 
-- **Lock is not validated on-chain** (library design). The off-chain builder
-  must reject bad datums; otherwise funds can be locked forever.
-- **Underfunded, empty or fake streams pay nothing on cancel.** There is no
-  authenticity token: anyone can create a UTxO at the `stream` address with any
-  datum. `owed = max(0, held - unvested)`, so if the UTxO holds less than the
-  datum's `total` (underfunded), or the `vesting` list is empty, the company can
-  `CancelEarly` and the worker receives nothing (tests
-  `limitation_underfunded_stream_cancel_pays_zero` and
-  `limitation_empty_bundle_cancel_early`). Off-chain mitigation: before showing
-  or accepting a stream, check that it holds `held >= total` of every listed
-  asset, that the bundle is not empty, that the datum is inline, and that
-  `start_time < end_time < recovery_time`.
+- **Fixed by the seal: underfunded, empty or fake streams.** Before the seal,
+  anyone could create a UTxO at the `stream` address with any datum and too
+  little money; on `CancelEarly`, `owed = max(0, held - unvested)` could be 0
+  and the worker got nothing. Now such a UTxO has no seal, so `Claim` and
+  `CancelEarly` reject it (tests `cancel_early_unsealed_underfunded_fails`,
+  `cancel_early_unsealed_empty_bundle_fails`, `claim_unsealed_fails`), and the
+  mint refuses to seal it (tests `create_*_fails`). The off-chain must still
+  list only UTxOs holding exactly one token of the `stream` policy.
+- **Unsealed UTxOs.** Value sent to the `stream` address without a seal can
+  only leave through `Cancel` after `recovery_time`, by the locker named in its
+  datum (rescue path). `Cancel` does not require an inline datum: a datum hash
+  also works if the transaction provides the datum and it decodes as a
+  `VestingDatum` with `start < end < recovery`. Only a UTxO with no datum, or a
+  datum that does not decode as a valid `VestingDatum`, is stuck forever.
+- **Tranches are not sealed.** `linear_vesting` keeps the library behaviour:
+  the lock is not validated on-chain and the builder must reject bad datums.
+  There is no early cancel there, so an underfunded tranche can not be used to
+  underpay anyone; it would only show wrong numbers. The off-chain must check
+  `held >= total` before showing a tranche.
 - **Payout stake credential is free.** The payout must be at the worker's
   payment credential, but the company chooses the stake part (test
   `limitation_payout_with_company_stake_accepted`). The money is still only
@@ -289,9 +456,9 @@ does not check this** (library design). A wrong datum can lock funds forever
   elsewhere until the worker moves it. The off-chain must pay to the worker's
   own base address (payment and stake credential of the worker).
 - **`recovery_time <= end_time` blocks recovery forever.** With such a datum the
-  library's `Cancel` is never accepted, so funds the worker never claims stay
-  locked for good (test `limitation_bad_recovery_time_cancel_never`). The
-  builder must enforce `end_time < recovery_time`.
+  library's `Cancel` is never accepted. For streams the mint now refuses such a
+  datum (test `create_recovery_not_after_end_fails`); for tranches the builder
+  must enforce `end_time < recovery_time`.
 - **Payout min-ada.** Every payout output needs min-ada; the company provides
   it. A worker owed a tiny amount of a token still receives an output with
   ~1-2 ada attached.
@@ -308,6 +475,7 @@ does not check this** (library design). A wrong datum can lock funds forever
 
 - Redeemer: `on-chain/lib/streamflow/redeemer.ak`.
 - `CancelEarly` logic: `on-chain/lib/streamflow/cancel_early.ak`.
+- Seal (mint rules, name, claim/burn rules): `on-chain/lib/streamflow/seal.ak`.
 - Validators: `on-chain/validators/stream.ak` (`stream`) and
   `on-chain/validators/vesting.ak` (`linear_vesting`), with unit tests.
 - Library: `contracts_library/vesting/linear` (`validate_claim`,
@@ -315,5 +483,50 @@ does not check this** (library design). A wrong datum can lock funds forever
   `contracts_library/authorization` (`is_authorized`),
   `contracts_library/vesting/types` (`VestingDatum`, `VestedAsset`,
   `VestingRedeemer`).
-- Compiled validators: `blueprint/plutus.json` (`stream.stream.spend`,
-  `vesting.linear_vesting.spend`).
+- Compiled validators: `blueprint/plutus.json` (`stream.stream.mint`,
+  `stream.stream.spend`, `vesting.linear_vesting.spend`). `mint` and `spend`
+  of `stream` share the same compiled code and hash (= seal policy id).
+
+## Batch limits (recommended for the off-chain)
+
+Measured with `aiken check` (tests `batch_*` in `validators/stream.ak`). Each
+figure is the total of all script runs of one transaction, plus the test's own
+setup, so it over-estimates. Per-transaction limits: 14,000,000 mem and
+10,000,000,000 cpu. Streams in a batch have different datums (the realistic
+case; identical datums cost more because the library compares each input with
+every other one).
+
+| Transaction | Measured | Recommended max per tx |
+|-------------|----------|------------------------|
+| Create (`CreateStreams`) | 15 streams: 5.7M mem / 1.9G cpu; 20: 8.0M / 2.7G | **15** |
+| Claim (partial, with continuations) | 8 claims: 6.8M mem / 3.0G cpu; 10: 9.5M / 4.4G | **8** |
+| CancelEarly (+ `BurnSeals`) | 10 cancels: 4.1M mem / 1.5G cpu; 20: 9.9M / 4.1G | **15** |
+
+These keep a margin of at least about 30% under the memory limit. The 16 KB
+transaction size limit may bind first (each stream output carries an inline
+datum); use a reference script for `stream` and check the size when building.
+
+**Identical datums.** Claims of streams that share the exact same datum cost
+much more (8 identical claims measured 16.6M mem, over the limit). Limit them
+to **4 per transaction**, and always let the builder evaluate the script budget
+before submitting; split the batch if it does not fit. No funds are at risk:
+an over-budget transaction simply cannot be built.
+
+## Off-chain checklist (Stage 3)
+
+- **Create:** pick a wallet UTxO as `seed` and spend it in the same
+  transaction; mint `+1` of `seal_name(seed, i)` per stream with redeemer
+  `CreateStreams { seed }` (constructor 0); put seal `i` alone in stream
+  output `i` with the inline datum and the full amounts plus min-ada.
+- **Name:** compute `blake2b_256(tx_id ++ u16_be(output_index) ++ u16_be(i))`
+  exactly as above.
+- **Claim before the end:** each stream's continuation carries its own seal.
+- **Claim after the end, CancelEarly, Cancel:** burn `-1` of each spent
+  stream's seal with redeemer `BurnSeals` (constructor 1).
+- **CancelEarly payout:** tagged with the input's `OutputReference`, sent to the
+  worker's own base address, with min-ada provided by the company.
+- **Listing:** only UTxOs at the `stream` address holding exactly one token of
+  the `stream` policy are streams.
+- **Datum:** never list the `stream` policy in `vesting`.
+- **Separate transactions** for creating streams and for closing sealed
+  streams (one redeemer per policy). Respect the batch limits above.

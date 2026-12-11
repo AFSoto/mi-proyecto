@@ -1,0 +1,37 @@
+# Frontend component (React + Vite + MeshJS) — Streamflow para Cardano
+# Part of mi-proyecto
+#
+# A browser dApp for PREPROD: CIP-30 wallets (Lace, Eternl), Blockfrost as
+# the chain provider. It reuses the off-chain library through its public,
+# browser-safe entry point (package "mi-proyecto-off-chain", a file: link to
+# ../off-chain, built into ../off-chain/dist) and reads the scripts from
+# ../blueprint/plutus.json (degrading gracefully when it is missing).
+#
+# Configuration: frontend/.env (gitignored), see .env.example. Only
+# VITE_BLOCKFROST_PROJECT_ID is required; the public preprod deployment data
+# are defaults in src/config.ts.
+
+# Install dependencies (exact versions from package-lock.json) when needed.
+_install:
+    @if [ ! -d node_modules ] || [ package.json -nt node_modules ] || [ package-lock.json -nt node_modules ]; then npm ci --no-fund --no-audit --loglevel=error; fi
+
+# The off-chain library must be built (dist/) for the web to import it.
+_offchain:
+    @if [ ! -f ../off-chain/dist/index.js ] || [ -n "$(find ../off-chain/src -name '*.ts' -newer ../off-chain/dist/index.js -print -quit)" ]; then just -f ../off-chain/Justfile build; fi
+
+# Type-check and bundle the static site into dist/.
+build: _install _offchain
+    @npm run --silent build 2>&1 | grep -v -E "annotation that Rollup cannot interpret|The comment will be removed|^\"// |^in \"node_modules|^$" || true
+    @test -f dist/index.html && echo "frontend built: frontend/dist"
+
+# Unit tests (vitest). No network calls: wallets and Blockfrost are mocked.
+test: _install _offchain
+    @npm run --silent test
+
+# Development server on http://127.0.0.1:5173 (Ctrl-C to stop).
+dev: _install _offchain
+    @if [ ! -f .env ]; then echo "Aviso: falta frontend/.env (copia .env.example y pon VITE_BLOCKFROST_PROJECT_ID)."; fi
+    npm run dev
+
+clean:
+    @rm -rf node_modules dist

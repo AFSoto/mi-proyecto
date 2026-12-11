@@ -1,0 +1,32 @@
+{
+  "name": "mi-proyecto-frontend",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Web dApp for Streamflow para Cardano (React + Vite + MeshJS, CIP-30 wallets, preprod)",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --port 5173 --strictPort",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@contracts-library/meshjs": "0.2.0",
+    "@meshsdk/core": "2.0.1",
+    "@noble/hashes": "1.8.2",
+    "mi-proyecto-off-chain": "file:../off-chain",
+    "react": "19.1.1",
+    "react-dom": "19.1.1"
+  },
+  "devDependencies": {
+    "@types/node": "22.18.0",
+    "@types/react": "19.1.12",
+    "@types/react-dom": "19.1.9",
+    "@vitejs/plugin-react": "4.7.0",
+    "typescript": "5.9.3",
+    "vite": "6.4.6",
+    "vite-plugin-node-polyfills": "0.28.0",
+    "vitest": "3.2.4"
+  }
+}

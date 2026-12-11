@@ -10,6 +10,7 @@ mi-proyecto/
 ├── AGENTS.md                   # Guidance for AI coding agents (CLAUDE.md imports it)
 ├── on-chain/                   # Aiken
 ├── off-chain/                  # MeshJS (TypeScript)
+├── frontend/                   # Web dApp (React + Vite + MeshJS, CIP-30 wallets, preprod)
 ├── devnet/                     # Yaci DevKit (TypeScript)
 ├── blueprint/                  # CIP-57 Plutus blueprint (drop or build plutus.json here)
 ├── spec/                       # Protocol specification (plain Markdown)
@@ -22,6 +23,7 @@ mi-proyecto/
 just build    # Build all components (on-chain first, so the blueprint exists)
 just test     # Build the blueprint, then run every component's tests in order
 just clean    # Remove build artifacts
+just frontend # Start the web on http://127.0.0.1:5173 (preprod; see "Web (frontend)")
 ```
 
 ## Development
@@ -51,6 +53,49 @@ just -f off-chain/Justfile --list         # create-stream, claim, cancel-early, 
 ```
 
 Configuration (wallet, public provider, platform fee, reference script) goes in `off-chain/.env` (gitignored); see [`off-chain/.env.example`](off-chain/.env.example).
+
+## Web (frontend)
+
+The `frontend/` directory is a single-page dApp (React + Vite + MeshJS) for **Cardano preprod**. It connects to a CIP-30 browser wallet (Lace or Eternl; any CIP-30 wallet that injects `window.cardano` is listed) and uses Blockfrost to read the chain and submit. It never asks for a seed phrase: every transaction is signed in your wallet.
+
+### Run it
+
+```bash
+cp frontend/.env.example frontend/.env   # then set VITE_BLOCKFROST_PROJECT_ID
+just frontend                            # http://127.0.0.1:5173
+```
+
+`just frontend` builds the blueprint and the off-chain library first, installs the web's pinned dependencies (`npm ci`) and starts the Vite server (Ctrl-C to stop).
+
+- **Blockfrost key (required).** Create a free account at [blockfrost.io](https://blockfrost.io), add a project for **Cardano preprod** and put its id (it starts with `preprod`) in `VITE_BLOCKFROST_PROJECT_ID`. **The key is visible to anyone who uses the web**: a dApp without a backend has to ship it to the browser. Use your own free preprod-only project, never a mainnet or paid key.
+- **Deployment data.** The public values of the preprod deployment above (stream script hash, reference script UTxO, tUSD policy id, platform fee address and 2 ada) are defaults in `frontend/src/config.ts`; each can be overridden with a `VITE_*` variable (see `frontend/.env.example`). The web reads the scripts from `blueprint/plutus.json` and refuses to send transactions if its `stream` hash differs from the deployed one (or if the blueprint is missing: run `just build`).
+
+### Wallet and test funds
+
+1. Install **Lace** or **Eternl**, create a wallet and switch its network to **Preprod** (Lace: Settings → Network → Preprod; Eternl: network selector → Preprod). The web blocks every action when the wallet is not on a test network (CIP-30 `networkId` 0) and warns when Blockfrost preprod cannot see the wallet's funds (e.g. a wallet on preview).
+2. Get test ada (tADA) from the [Cardano testnet faucet](https://docs.cardano.org/cardano-testnets/tools/faucet) (choose *Preprod*). About 50 tADA is plenty; streams and payouts also need ~1-2 ada of min-ada each, and script transactions need a pure-ada UTxO as collateral (Eternl: enable collateral in settings).
+3. **tUSD** is this project's test stablecoin: only the issuer wallet can mint it (native script signed by the issuer). Ask the project owner, who runs `just -f off-chain/Justfile mint-tusd <units> <your addr_test1...>` (6 decimals: `1000000000` = 1,000 tUSD). Without tUSD you can test everything with ADA.
+
+### What it does
+
+- **Create** a per-second payment (cancelable stream) or vesting tranches (irrevocable cliffs, ContractsLibrary `linear_vesting`): beneficiary, asset (tUSD or ADA), amount, start, duration / interval, days of grace before recovery (default 7). The form is validated first; then the transaction is built and the review shows the amount, the dates, the **platform fee (amount and address)** and the **network fee** before you sign. Streams use the deployed reference script.
+- **My contracts** lists only streams holding exactly one valid seal (the off-chain `listStreams`), as worker and as company: earned amount rising live every second, withdrawn, available, dates, the policy id of every asset, a "tUSD genuino" mark, and the `lookalike-tusd` and `short-recovery` warnings in red. Tranches with less money than their total label the gap "No disponible (retirado o nunca depositado)".
+- **Actions:** Withdraw (worker, partial or final), Cancel early (company; shows first what the worker receives and what returns), Recover after `recovery_time` (company), Withdraw tranche. After every submit the web shows the [Cardanoscan preprod](https://preprod.cardanoscan.io) link and keeps every button disabled until the transaction is in a block, Blockfrost's address index shows it and the wallet no longer offers the spent UTxOs (polling with back-off).
+- **Clock.** Transactions use the time of the latest block, not the computer's clock (which ran ~11-13 s ahead on preprod): Withdraw / Recover use `min(local, tip)` as "now", Cancel early uses `max(local, tip)` with the 60 s minimum window. The live counters use the local clock.
+
+### How to test it end to end (preprod)
+
+Use two wallets (company and worker; two Lace accounts or Lace + Eternl), both on Preprod with tADA.
+
+1. Company: connect, **Crear** → pago por segundo, beneficiary = the worker's address (as shown in its *Receive* screen), 10 ADA (or tUSD), 30 minutes → *Revisar* → check fees → *Firmar y enviar*. Wait for "Confirmada" and open the Cardanoscan link.
+2. Worker: connect, **Mis contratos** → the stream appears under "Como trabajador" with the counter rising. After a few minutes *Retirar lo disponible*, sign, wait for confirmation; "Retirado" increases.
+3. Company: *Cancelar anticipadamente* → paste the worker's address (remembered automatically on this browser if you created it here) → review the split → sign. The stream disappears; the worker received what was earned.
+4. Optional: a short stream (5 minutes) and *Retirar todo* after the end (final withdrawal burns the seal); tranches with interval of a few minutes and *Retirar tramo*; error cases (reject the signature in the wallet, switch the wallet to mainnet, try with an empty wallet).
+
+```bash
+just -f frontend/Justfile test    # unit tests (no network: wallet and Blockfrost are mocked)
+just -f frontend/Justfile build   # type-check + static build into frontend/dist
+```
 
 ## Devnet: Yaci DevKit
 

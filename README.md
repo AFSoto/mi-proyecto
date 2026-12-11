@@ -68,3 +68,42 @@ The active network is controlled by a single variable — `CARDANO_NETWORK` in [
 CARDANO_NETWORK=preview
 ```
 To target a different network, edit that one line to `preview`, `preprod`, or `mainnet` and re-run your component's `just` task. Public networks also require a [Demeter](https://demeter.run) API key for that network (`DEMETER_API_KEY`) — set it alongside `CARDANO_NETWORK` in `.env`.
+
+## Preprod deployment
+
+The validators are deployed and exercised on **Cardano preprod** (network id 0). All values below are public; they are reproduced by `just -f off-chain/Justfile info` and by the demo script.
+
+| Item | Value |
+|------|-------|
+| Network | `preprod` |
+| `stream` script hash (= seal minting policy id) | `f49032b01493a32fa318f22b7c4f917b56cb00adcdde576a62bea8e1` |
+| `stream` script address | `addr_test1wr6fqv4szjf6xtarrrezklz0j9a4djcq4hxau4m2v2l23cgnlxyyg` |
+| `linear_vesting` script hash (ContractsLibrary, unchanged) | `22de5b9b3db7c2e9f7cef943d5c8a6e667193114328c9676276a8bb1` |
+| `linear_vesting` script address | `addr_test1wq3dukum8kmu960hemu584wg5mnxwxf3zsege9nkya4ghvg0mmkaq` |
+| `stream` reference script UTxO | `1a6211bc4b2be756e70596a3179cafae094779567d05682fe401b4e0cece380f#0` (parked at a native-script address nobody can spend from) |
+| tUSD policy id (test token, native script signed by the issuer) | `f37c8f3c491617dd17a44e33298b469c9f12b8d26c90a1a7a60ed175` |
+| tUSD asset name | `tUSD` (hex `74555344`), 6 decimals |
+| Platform fee address (2 ada per creation tx) | `addr_test1qq634cmxzmfnd9q8zll727ewyf8xr6sw5fzk9eapynjsrhx66czn673hvelsjs2yle6vmkem3gusawvlvlwc7qzlcpps0j943q` |
+
+The `stream` validator is one multi-purpose script (mint + spend), so the seal policy id and the spending script hash are the same. `linear_vesting` is the **IOG ContractsLibrary** linear vesting contract used as an existing component (`contracts-library-aiken` v0.2.0 on-chain, `@contracts-library/meshjs` off-chain): its hash is checked at runtime to be byte-identical to the library's. Tranches need no deployment: they are plain UTxOs at its address.
+
+### Test transactions (preprod)
+
+A real end-to-end run with two wallets (company and worker): 1,000 tUSD streamed over 60 minutes, a partial claim after ~5 minutes, then an early cancel.
+
+| Step | What it did | Transaction |
+|------|-------------|-------------|
+| 1. Deploy reference script | Publishes the `stream` script as a reference script | [`1a6211bc…380f`](https://preprod.cardanoscan.io/transaction/1a6211bc4b2be756e70596a3179cafae094779567d05682fe401b4e0cece380f) |
+| 2. Mint tUSD | 10,000 tUSD to the company | [`99da8934…4821`](https://preprod.cardanoscan.io/transaction/99da89345b2a508f8bba3a4adf226420f9108b4b87eed84ee98f54056bf44821) |
+| 3. Fund worker | 20 ada for network fees | [`e0e31233…bf1e`](https://preprod.cardanoscan.io/transaction/e0e31233e2d0241a6119a1b43d0858b696143e9ae8a99f4d77c66c5bc406bf1e) |
+| 4. Create stream | Locks 1,000 tUSD for the worker (60 min), mints the seal via the reference script, pays the 2 ada platform fee | [`7ef4fffb…bb7a`](https://preprod.cardanoscan.io/transaction/7ef4fffb068579eeb5010082b04fd7db0cf66d51e41c6a4bfa0b7536fd0bbb7a) |
+| 5. Partial claim | Worker takes 88.888888 tUSD; the continuation keeps 911.111112 tUSD and the seal | [`3c3350f0…7fcb`](https://preprod.cardanoscan.io/transaction/3c3350f09001f650b8c7ee7981c21f7abf5970453bf9e36bc13340ae897a7fcb) |
+| 6. CancelEarly | Worker receives 140.277778 tUSD earned so far, company recovers 770.833334 tUSD, seal burned | [`737f53ca…ef3a`](https://preprod.cardanoscan.io/transaction/737f53ca08201630f97fe59e7e5206c401ca2d3be68966c80b346fd64eeaef3a) |
+
+Verified on-chain after the run: the platform address received exactly 2 ada; the seal's total supply is 0 and nothing is left at the stream address; the worker holds 229.166666 tUSD and the company got back 770.833334 tUSD (together the full 1,000).
+
+Reproduce it with your own throwaway test wallets (settings in `off-chain/.env`, see [`off-chain/.env.example`](off-chain/.env.example); it spends test ada and refuses to run against a local devnet or mainnet):
+
+```bash
+just -f off-chain/Justfile preprod-demo           # resumable; --fresh starts a new stream
+```

@@ -79,6 +79,7 @@ export type EnvResult = { ok: true; env: OffchainEnv; missing: string[] } | { ok
  */
 export function loadEnv(
   sources: { process?: NodeJS.ProcessEnv; root?: Record<string, string>; local?: Record<string, string> } = {},
+  opts: { mnemonicKey?: string } = {},
 ): EnvResult {
   const proc = sources.process ?? process.env;
   const root = sources.root ?? readEnvFile(ROOT_ENV);
@@ -110,8 +111,12 @@ export function loadEnv(
     missing.push("a chain connection: INDEXER_URL in ../.env (local devnet), or BLOCKFROST_PROJECT_ID / DEMETER_API_KEY");
   }
 
-  const words = own("MNEMONIC");
-  if (!words) missing.push("MNEMONIC");
+  // Which wallet signs: MNEMONIC by default; WORKER_MNEMONIC etc. for scripts
+  // that drive several wallets (e.g. scripts/preprod-demo.ts).
+  const mnemonicKey = opts.mnemonicKey ?? "MNEMONIC";
+  if (!/^[A-Z][A-Z0-9_]*$/.test(mnemonicKey)) return { ok: false, missing: ["mnemonicKey must be an env var name"] };
+  const words = own(mnemonicKey);
+  if (!words) missing.push(mnemonicKey);
 
   let fee: PlatformFee | null;
   try {

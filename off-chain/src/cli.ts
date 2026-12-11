@@ -100,7 +100,7 @@ async function main(): Promise<void> {
     case "deploy-reference": {
       const built = await submit(await contract.deployStreamReference());
       const idx = built.outputs.findIndex((o) => o.label === "reference");
-      console.log(`Set STREAM_REFERENCE_UTXO=${built.txHash}#${idx} in off-chain/.env once confirmed.`);
+      console.log(`Set STREAM_REFERENCE_UTXO="${built.txHash}#${idx}" (with the quotes) in off-chain/.env once confirmed.`);
       return;
     }
     case "mint-tusd": {

@@ -264,4 +264,22 @@ describe("configuration hardening", () => {
     const good = loadEnv({ process: {}, root: {}, local: { DEMETER_API_KEY: "abc123" } });
     expect(good.ok && good.env.provider?.kind).toBe("blockfrost-url");
   });
+  it("selects the signing wallet by mnemonic key (two-wallet scripts)", () => {
+    const local = { MNEMONIC: "a b c", WORKER_MNEMONIC: "d e f" };
+    const company = loadEnv({ process: {}, root: {}, local });
+    const worker = loadEnv({ process: {}, root: {}, local }, { mnemonicKey: "WORKER_MNEMONIC" });
+    expect(company.ok && company.env.mnemonic).toEqual(["a", "b", "c"]);
+    expect(worker.ok && worker.env.mnemonic).toEqual(["d", "e", "f"]);
+    const absent = loadEnv({ process: {}, root: {}, local: { MNEMONIC: "a b c" } }, { mnemonicKey: "WORKER_MNEMONIC" });
+    expect(absent.ok && absent.missing).toContain("WORKER_MNEMONIC");
+    expect(loadEnv({ process: {}, root: {}, local }, { mnemonicKey: "x; rm" }).ok).toBe(false);
+  });
+  it("a local devnet (INDEXER_URL) wins over Blockfrost and preprod settings", () => {
+    const r = loadEnv({
+      process: {},
+      root: { INDEXER_URL: "http://localhost:8080/api/v1/" },
+      local: { CARDANO_NETWORK: "preprod", BLOCKFROST_PROJECT_ID: "preprodXYZ" },
+    });
+    expect(r.ok && r.env.provider?.kind).toBe("yaci");
+  });
 });

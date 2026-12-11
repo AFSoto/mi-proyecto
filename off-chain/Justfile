@@ -60,5 +60,13 @@ cancel-early seal beneficiary: _install
 recover seal: _install
     npx tsx src/cli.ts recover "{{seal}}"
 
+# Two-wallet demo on PREPROD (spends test ada): reference script, tUSD,
+# worker funding, stream with fee, partial claim, CancelEarly, verification.
+# Resumable; --fresh starts a new stream. Summary: off-chain/preprod-demo.json.
+[positional-arguments]
+preprod-demo *flags: _install
+    @npm run --silent bundle-blueprint
+    npx tsx scripts/preprod-demo.ts "$@"
+
 clean:
     @rm -rf node_modules dist

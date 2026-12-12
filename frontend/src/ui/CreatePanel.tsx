@@ -107,7 +107,7 @@ export function CreatePanel({ ctx, onCreated }: { ctx: AppCtx; onCreated: () => 
             placeholder="addr_test1q…"
           />
         </Field>
-        <Field label="Activo" hint={form.asset === "tusd" ? <>tUSD de prueba · policy <Mono value={ctx.cfg.tusdPolicyId} /></> : "ADA de prueba (tADA)"}>
+        <Field label="Activo" hint={form.asset === "tusd" ? <span key="tusd">tUSD de prueba · policy <Mono value={ctx.cfg.tusdPolicyId} /></span> : <span key="ada">ADA de prueba (tADA)</span>}>
           <select value={form.asset} onChange={(e) => set("asset", e.target.value as CreateForm["asset"])}>
             <option value="tusd">tUSD</option>
             <option value="ada">ADA</option>

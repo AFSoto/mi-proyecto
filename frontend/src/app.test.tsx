@@ -1,5 +1,5 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { App } from "./App";
 import { LANDING_HASH } from "./route";
@@ -18,5 +18,20 @@ describe("App shell", () => {
   it("has a main landmark and a single h1", () => {
     expect(html).toContain('id="app-main"');
     expect(html.match(/<h1\b/g)).toHaveLength(1);
+  });
+});
+
+// Browser translators rewrite text nodes React still manages and crash
+// re-renders ("removeChild ... not a child"): the app route opts out.
+describe("App route", () => {
+  it("is marked translate=no", async () => {
+    const { Root } = await import("./Root");
+    vi.stubGlobal("window", { location: { hash: "#/app" } });
+    try {
+      const html = renderToStaticMarkup(<Root />);
+      expect(html).toMatch(/class="route-view"[^>]*translate="no"/);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

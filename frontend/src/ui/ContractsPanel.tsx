@@ -267,7 +267,9 @@ export function ContractsPanel({ ctx }: { ctx: AppCtx }) {
 
   return (
     <section className="card">
-      <h2>3. Mis contratos</h2>
+      <h2>
+        <span className="step-badge" aria-hidden="true">3</span> Mis contratos
+      </h2>
       <p className="muted small">
         Solo se muestran pagos con su sello válido (creados por el contrato con todos sus fondos). Los montos suben en vivo con el reloj de tu
         equipo; las transacciones usan el tiempo del último bloque.{" "}
@@ -374,7 +376,14 @@ function StreamCard({
       <p>
         <b>Pago por segundo</b> · {STATUS[view.status]} · sello <Mono value={s.sealName} head={8} tail={4} />
       </p>
-      <div className="progress" aria-label="avance">
+      <div
+        className="progress"
+        role="progressbar"
+        aria-label="Avance del pago"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={Math.round(view.progress * 100)}
+      >
         <div style={{ width: `${(view.progress * 100).toFixed(2)}%` }} />
       </div>
       <p className="small">

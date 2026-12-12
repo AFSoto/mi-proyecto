@@ -66,15 +66,18 @@ export function CreatePanel({ ctx, onCreated }: { ctx: AppCtx; onCreated: () => 
 
   return (
     <section className="card">
-      <h2>2. Crear</h2>
-      <div className="row">
+      <h2>
+        <span className="step-badge" aria-hidden="true">2</span> Crear
+      </h2>
+      <fieldset className="choice-group">
+        <legend>Tipo de contrato</legend>
         <label className="radio">
-          <input type="radio" checked={form.kind === "stream"} onChange={() => set("kind", "stream")} /> Pago por segundo (cancelable)
+          <input type="radio" name="kind" checked={form.kind === "stream"} onChange={() => set("kind", "stream")} /> Pago por segundo (cancelable)
         </label>
         <label className="radio">
-          <input type="radio" checked={form.kind === "tranches"} onChange={() => set("kind", "tranches")} /> Vesting por tramos (irrevocable)
+          <input type="radio" name="kind" checked={form.kind === "tranches"} onChange={() => set("kind", "tranches")} /> Vesting por tramos (irrevocable)
         </label>
-      </div>
+      </fieldset>
 
       <div className="grid">
         <Field label="Beneficiario (dirección completa addr_test1…)" error={errors.beneficiary}>

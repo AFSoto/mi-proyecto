@@ -1,23 +1,13 @@
 import { parsePlatformFee, TUSD_NAME_HEX, type PlatformFee } from "mi-proyecto-off-chain";
 
+import { PREPROD_DEPLOYMENT } from "./deployment";
+
 // Configuration of the web. The public data of the preprod deployment
-// (README "Preprod deployment") are versioned defaults below; every value can
+// (README "Preprod deployment") are versioned defaults in src/deployment.ts; every value can
 // be overridden with a VITE_* variable in frontend/.env. The only value with
 // no default is the Blockfrost project id: each person uses their own.
 
-/** Public data of the preprod deployment (README, "Preprod deployment"). */
-export const PREPROD_DEPLOYMENT = {
-  network: "preprod",
-  networkId: 0,
-  streamScriptHash: "f49032b01493a32fa318f22b7c4f917b56cb00adcdde576a62bea8e1",
-  streamReferenceUtxo: "1a6211bc4b2be756e70596a3179cafae094779567d05682fe401b4e0cece380f#0",
-  tusdPolicyId: "f37c8f3c491617dd17a44e33298b469c9f12b8d26c90a1a7a60ed175",
-  platformFeeAddress:
-    "addr_test1qq634cmxzmfnd9q8zll727ewyf8xr6sw5fzk9eapynjsrhx66czn673hvelsjs2yle6vmkem3gusawvlvlwc7qzlcpps0j943q",
-  platformFeeLovelace: "2000000",
-} as const;
-
-export const EXPLORER_TX = "https://preprod.cardanoscan.io/transaction/";
+export { PREPROD_DEPLOYMENT, EXPLORER_TX } from "./deployment";
 
 export type AppConfig = {
   blockfrostProjectId: string;

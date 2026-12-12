@@ -1,0 +1,412 @@
+import { useEffect, useState, type ReactNode } from "react";
+
+import { DEMO_TXS, EXPLORER_ADDRESS, EXPLORER_TOKEN_POLICY, EXPLORER_TX, PREPROD_DEPLOYMENT, REPO_URL } from "../deployment";
+import { APP_HASH } from "../route";
+import { Brand } from "./Logo";
+
+// Landing page of Cauce (English). Every figure on this page comes from the
+// real preprod deployment and its demo run (src/deployment.ts, README
+// "Preprod deployment"): no invented users, volumes or partners.
+
+const DEMO_TOTAL = 1000; // tUSD streamed in the preprod demo
+const DEMO_SECONDS = 60 * 60; // over 60 minutes
+const PLATFORM_FEE_ADA = Number(PREPROD_DEPLOYMENT.platformFeeLovelace) / 1_000_000;
+
+function short(v: string, head = 10, tail = 6): string {
+  return v.length <= head + tail + 1 ? v : `${v.slice(0, head)}…${v.slice(-tail)}`;
+}
+
+function External({ href, children, className }: { href: string; children: ReactNode; className?: string }) {
+  return (
+    <a href={href} target="_blank" rel="noopener noreferrer" className={className}>
+      {children}
+      <span className="sr-only"> (opens in a new tab)</span>
+    </a>
+  );
+}
+
+/** Ticks at the real rate of the demo stream (1,000 tUSD / 60 min), looping. */
+function DemoStream() {
+  const [elapsed, setElapsed] = useState(0);
+  useEffect(() => {
+    const t0 = Date.now();
+    const id = setInterval(() => setElapsed(((Date.now() - t0) / 1000) % DEMO_SECONDS), 250);
+    return () => clearInterval(id);
+  }, []);
+  const earned = (DEMO_TOTAL * elapsed) / DEMO_SECONDS;
+  const pct = (100 * elapsed) / DEMO_SECONDS;
+  return (
+    <figure className="demo-card" aria-labelledby="demo-caption">
+      <div className="demo-head">
+        <span className="pill pill-live">
+          <span className="dot" aria-hidden="true" /> Streaming
+        </span>
+        <span className="demo-asset">tUSD</span>
+      </div>
+      <p className="demo-label">Earned so far</p>
+      <p className="demo-amount" aria-hidden="true">
+        {earned.toFixed(6)}
+        <span> / {DEMO_TOTAL.toLocaleString("en-US")}</span>
+      </p>
+      <div className="meter" aria-hidden="true">
+        <div style={{ width: `${pct}%` }} />
+      </div>
+      <dl className="demo-facts">
+        <div>
+          <dt>Rate</dt>
+          <dd>{(DEMO_TOTAL / DEMO_SECONDS).toFixed(6)} tUSD/s</dd>
+        </div>
+        <div>
+          <dt>Duration</dt>
+          <dd>60 min</dd>
+        </div>
+        <div>
+          <dt>Cancel early</dt>
+          <dd>Earned part to worker</dd>
+        </div>
+      </dl>
+      <figcaption id="demo-caption" className="demo-caption">
+        Illustration at the rate of the real preprod demo: 1,000 tUSD streamed over 60 minutes.
+      </figcaption>
+    </figure>
+  );
+}
+
+function Icon({ name }: { name: "clock" | "steps" | "seal" | "bound" | "ref" | "test" | "wallet" | "lock" }) {
+  const common = { fill: "none", stroke: "currentColor", strokeWidth: 1.8, strokeLinecap: "round" as const, strokeLinejoin: "round" as const };
+  const paths: Record<typeof name, ReactNode> = {
+    clock: (
+      <>
+        <circle cx="12" cy="12" r="8.5" {...common} />
+        <path d="M12 7.5V12l3 2" {...common} />
+      </>
+    ),
+    steps: <path d="M4 18h5v-4h5v-4h6" {...common} />,
+    seal: (
+      <>
+        <circle cx="12" cy="10" r="5.5" {...common} />
+        <path d="M9 15l-1.5 5L12 18l4.5 2L15 15" {...common} />
+      </>
+    ),
+    bound: (
+      <>
+        <path d="M4 12h12" {...common} />
+        <path d="M19 5v14" {...common} />
+        <path d="M13 8l4 4-4 4" {...common} />
+      </>
+    ),
+    ref: (
+      <>
+        <rect x="4" y="4" width="10" height="12" rx="2" {...common} />
+        <path d="M10 20h8a2 2 0 0 0 2-2V8" {...common} />
+      </>
+    ),
+    test: (
+      <>
+        <path d="M9 3h6M10 3v6l-5 9a2 2 0 0 0 1.8 3h10.4A2 2 0 0 0 19 18l-5-9V3" {...common} />
+        <path d="M7.5 15h9" {...common} />
+      </>
+    ),
+    wallet: (
+      <>
+        <rect x="3.5" y="6" width="17" height="13" rx="2.5" {...common} />
+        <path d="M16 12.5h2M3.5 9.5h17" {...common} />
+      </>
+    ),
+    lock: (
+      <>
+        <rect x="5" y="10.5" width="14" height="9.5" rx="2" {...common} />
+        <path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" {...common} />
+      </>
+    ),
+  };
+  return (
+    <svg className="icon" width="24" height="24" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+      {paths[name]}
+    </svg>
+  );
+}
+
+export function Landing() {
+  const d = PREPROD_DEPLOYMENT;
+  return (
+    <div className="landing">
+      <a className="skip-link" href="#main">
+        Skip to content
+      </a>
+      <header className="site-header">
+        <div className="container nav">
+          <Brand href="#top" />
+          <nav aria-label="Sections" className="nav-links">
+            <a href="#use-cases">Use cases</a>
+            <a href="#how">How it works</a>
+            <a href="#security">Security</a>
+            <a href="#preprod">Live on preprod</a>
+          </nav>
+          <a className="btn btn-primary btn-sm" href={APP_HASH}>
+            Launch app
+          </a>
+        </div>
+      </header>
+
+      <main id="main">
+        <section className="hero" id="top">
+          <div className="container hero-grid">
+            <div>
+              <p className="eyebrow">Payment streams on Cardano · live on preprod testnet</p>
+              <h1>
+                Money that flows <span className="grad">by the second</span>.
+              </h1>
+              <p className="lead">
+                Cauce locks a payment in a Cardano smart contract and releases it continuously. Workers withdraw what they have earned at any
+                moment; companies can stop early and only the unearned part goes back.
+              </p>
+              <div className="cta-row">
+                <a className="btn btn-primary" href={APP_HASH}>
+                  Launch app
+                </a>
+                <a className="btn btn-ghost" href="#preprod">
+                  See it on preprod
+                </a>
+              </div>
+              <p className="hero-note">Runs on the preprod testnet with Lace or Eternl. Test tokens only, no real money.</p>
+            </div>
+            <DemoStream />
+          </div>
+        </section>
+
+        <section className="section" aria-labelledby="problem-title">
+          <div className="container split">
+            <div className="panel">
+              <p className="kicker">The problem</p>
+              <h2 id="problem-title">Paying people means trusting someone</h2>
+              <p>
+                A freelancer waits until the end of the month and hopes the invoice is paid. A company that pays up front hopes the work gets
+                done. Token projects promise vesting schedules that live in a spreadsheet.
+              </p>
+            </div>
+            <div className="panel panel-accent">
+              <p className="kicker">The solution</p>
+              <h2>Let the contract keep the schedule</h2>
+              <p>
+                The money sits in a validator on-chain, not with either party. It unlocks with time, the worker can always withdraw what is
+                earned, and an early stop is computed by the chain, so nobody has to trust the other side's arithmetic.
+              </p>
+            </div>
+          </div>
+        </section>
+
+        <section className="section section-alt" id="use-cases" aria-labelledby="use-cases-title">
+          <div className="container">
+            <p className="kicker">Two use cases</p>
+            <h2 id="use-cases-title">One protocol, two ways to pay</h2>
+            <div className="cards-2">
+              <article className="feature">
+                <Icon name="clock" />
+                <h3>Pay by the second</h3>
+                <p className="feature-for">For freelancers, contractors and employees</p>
+                <ul className="checks">
+                  <li>Salary unlocks continuously between a start and an end date.</li>
+                  <li>The worker withdraws whenever they want, as often as they want.</li>
+                  <li>The company can cancel early: the worker keeps everything earned up to that moment.</li>
+                  <li>Pay in ADA or in a stable test token (tUSD).</li>
+                </ul>
+              </article>
+              <article className="feature">
+                <Icon name="steps" />
+                <h3>Vesting in tranches</h3>
+                <p className="feature-for">For projects with their own token</p>
+                <ul className="checks">
+                  <li>Split an allocation for team or investors into several tranches.</li>
+                  <li>Each tranche unlocks on its own schedule.</li>
+                  <li>No early cancel: once locked, the tokens belong to the beneficiary on schedule.</li>
+                  <li>Built on the IOG ContractsLibrary linear vesting validator, used unchanged.</li>
+                </ul>
+              </article>
+            </div>
+          </div>
+        </section>
+
+        <section className="section" id="how" aria-labelledby="how-title">
+          <div className="container">
+            <p className="kicker">How it works</p>
+            <h2 id="how-title">Three steps, all signed by your own wallet</h2>
+            <ol className="steps">
+              <li>
+                <span className="step-n" aria-hidden="true">
+                  1
+                </span>
+                <h3>Connect a wallet</h3>
+                <p>Use Lace or Eternl (CIP-30) set to preprod. The app checks the network before anything is built.</p>
+              </li>
+              <li>
+                <span className="step-n" aria-hidden="true">
+                  2
+                </span>
+                <h3>Create the stream</h3>
+                <p>
+                  Choose the beneficiary, amount, asset and dates. You see the full summary, the {PLATFORM_FEE_ADA} ada platform fee and the
+                  network fee before signing.
+                </p>
+              </li>
+              <li>
+                <span className="step-n" aria-hidden="true">
+                  3
+                </span>
+                <h3>Watch it flow</h3>
+                <p>The worker sees earnings rise live and withdraws at any time. The company follows the status and can cancel early.</p>
+              </li>
+            </ol>
+          </div>
+        </section>
+
+        <section className="section section-dark" id="security" aria-labelledby="security-title">
+          <div className="container">
+            <p className="kicker">Security</p>
+            <h2 id="security-title">Designed so the chain does the checking</h2>
+            <div className="cards-3">
+              <article className="sec">
+                <Icon name="seal" />
+                <h3>Seal token</h3>
+                <p>
+                  Every genuine stream carries a seal minted by the validator itself, only when the stream is created fully funded with a valid
+                  datum. Claims and early cancels refuse any UTxO without it, so a fake stream is never treated as real.
+                </p>
+              </article>
+              <article className="sec">
+                <Icon name="bound" />
+                <h3>Early cancel at the upper bound</h3>
+                <p>
+                  When a company cancels early, what the worker is owed is computed at the upper bound of the transaction's validity range: the
+                  latest moment the transaction can land. The worker is never paid for less time than has passed.
+                </p>
+              </article>
+              <article className="sec">
+                <Icon name="ref" />
+                <h3>Reference script</h3>
+                <p>
+                  The validator is published once on-chain as a reference script, parked at an address nobody can spend from. Transactions point
+                  to it, which keeps them small and cheap.
+                </p>
+              </article>
+              <article className="sec">
+                <Icon name="test" />
+                <h3>Tested on a devnet</h3>
+                <p>
+                  Aiken unit tests for the validators, plus end-to-end tests on a local Yaci DevKit devnet, including attacks such as an early
+                  cancel that underpays the worker, which the node rejects.
+                </p>
+              </article>
+              <article className="sec">
+                <Icon name="wallet" />
+                <h3>Your keys stay in your wallet</h3>
+                <p>The web never asks for a seed phrase. It builds the transaction, and your wallet shows it to you before you sign.</p>
+              </article>
+              <article className="sec">
+                <Icon name="lock" />
+                <h3>Strict web</h3>
+                <p>A Content-Security-Policy allows only this site's own scripts and the Blockfrost preprod API. No third-party trackers or fonts.</p>
+              </article>
+            </div>
+          </div>
+        </section>
+
+        <section className="section" id="preprod" aria-labelledby="preprod-title">
+          <div className="container">
+            <p className="kicker">
+              <span className="dot dot-inline" aria-hidden="true" /> Live on preprod
+            </p>
+            <h2 id="preprod-title">Deployed and exercised on Cardano preprod</h2>
+            <p className="section-lead">Every value below is public and can be checked on the explorer.</p>
+
+            <div className="deploy-grid">
+              <dl className="deploy">
+                <div>
+                  <dt>Network</dt>
+                  <dd>preprod (network id {d.networkId})</dd>
+                </div>
+                <div>
+                  <dt>Stream script hash</dt>
+                  <dd className="mono-wrap">{d.streamScriptHash}</dd>
+                </div>
+                <div>
+                  <dt>Stream script address</dt>
+                  <dd>
+                    <External href={EXPLORER_ADDRESS + d.streamScriptAddress} className="mono-wrap">
+                      {d.streamScriptAddress}
+                    </External>
+                  </dd>
+                </div>
+                <div>
+                  <dt>Reference script UTxO</dt>
+                  <dd className="mono-wrap">{d.streamReferenceUtxo}</dd>
+                </div>
+                <div>
+                  <dt>tUSD policy id</dt>
+                  <dd>
+                    <External href={EXPLORER_TOKEN_POLICY + d.tusdPolicyId} className="mono-wrap">
+                      {d.tusdPolicyId}
+                    </External>
+                  </dd>
+                </div>
+                <div>
+                  <dt>Platform fee</dt>
+                  <dd>{PLATFORM_FEE_ADA} ada per creation transaction</dd>
+                </div>
+              </dl>
+
+              <div>
+                <h3 className="timeline-title">End-to-end demo run</h3>
+                <p className="muted small">Two wallets, company and worker: 1,000 tUSD over 60 minutes, a partial claim, then an early cancel.</p>
+                <ol className="timeline">
+                  {DEMO_TXS.map((t, i) => (
+                    <li key={t.txHash}>
+                      <div className="timeline-head">
+                        <span className="timeline-n">{i + 1}</span>
+                        <b>{t.step}</b>
+                        <External href={EXPLORER_TX + t.txHash} className="tx-link">
+                          {short(t.txHash, 8, 4)} ↗
+                        </External>
+                      </div>
+                      <p>{t.what}</p>
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section className="section cta-final">
+          <div className="container cta-box">
+            <h2>Try it with a preprod wallet</h2>
+            <p>Get free test ada from the Cardano faucet, connect Lace or Eternl and create your first stream.</p>
+            <div className="cta-row center">
+              <a className="btn btn-primary" href={APP_HASH}>
+                Launch app
+              </a>
+              <External href="https://docs.cardano.org/cardano-testnets/tools/faucet" className="btn btn-ghost">
+                Testnet faucet
+              </External>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      <footer className="site-footer">
+        <div className="container footer-grid">
+          <div>
+            <Brand />
+            <p className="muted small">Payment streams and vesting tranches on Cardano. Testnet software: preprod only, test tokens have no value.</p>
+          </div>
+          <nav aria-label="Footer" className="footer-links">
+            <External href={REPO_URL}>Source code on GitHub</External>
+            <a href={APP_HASH}>Launch app</a>
+            <a href="#security">Security</a>
+            <a href="#preprod">Deployment</a>
+          </nav>
+        </div>
+      </footer>
+    </div>
+  );
+}

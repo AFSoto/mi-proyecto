@@ -12,6 +12,8 @@ import { checkNetwork, connectWallet, detectWallets, subscribeWalletActivity, ty
 import { CreatePanel } from "./ui/CreatePanel";
 import { ContractsPanel } from "./ui/ContractsPanel";
 import { ErrorBox } from "./ui/common";
+import { Brand } from "./ui/Logo";
+import { LANDING_HASH } from "./route";
 
 export type AppCtx = {
   cfg: AppConfig;
@@ -182,125 +184,163 @@ export function App() {
     cfg && provider && contract && wallet ? { cfg, provider, contract, wallet, busy, tip, send, showError, refreshKey } : null;
 
   return (
-    <div className="page">
-      <header>
-        <h1>Streamflow para Cardano</h1>
-        <p className="muted">Pagos por segundo y vesting por tramos en Cardano · red de prueba <b>preprod</b></p>
+    <div className="app-shell">
+      <a
+        className="skip-link"
+        href="#app-main"
+        onClick={(e) => {
+          // A plain hash link would leave the "#/app" route.
+          e.preventDefault();
+          document.getElementById("app-main")?.focus();
+        }}
+      >
+        Saltar al contenido
+      </a>
+      <header className="app-header">
+        <div className="container app-header-inner">
+          <Brand href={LANDING_HASH} />
+          <span className="pill pill-net" title="Red de prueba de Cardano">
+            <span className="dot" aria-hidden="true" /> preprod
+          </span>
+          <a className="app-back" href={LANDING_HASH}>
+            ← Inicio
+          </a>
+        </div>
       </header>
+      <main className="page" id="app-main" tabIndex={-1}>
+        <div className="app-intro">
+          <h1>Tus pagos en flujo</h1>
+          <p className="muted">Pagos por segundo y vesting por tramos en Cardano · red de prueba <b>preprod</b></p>
+        </div>
 
-      {!configResult.ok && (
-        <section className="card error">
-          <h2>Falta configuración</h2>
-          <ul>
-            {configResult.errors.map((e) => (
-              <li key={e}>{e}</li>
-            ))}
-          </ul>
-        </section>
-      )}
-      {configResult.ok && !bp.check.ok && (
-        <section className="card error">
-          <h2>Blueprint</h2>
-          <p>{bp.check.message}</p>
-        </section>
-      )}
+        {!configResult.ok && (
+          <section className="card error">
+            <h2>Falta configuración</h2>
+            <ul>
+              {configResult.errors.map((e) => (
+                <li key={e}>{e}</li>
+              ))}
+            </ul>
+          </section>
+        )}
+        {configResult.ok && !bp.check.ok && (
+          <section className="card error">
+            <h2>Blueprint</h2>
+            <p>{bp.check.message}</p>
+          </section>
+        )}
 
-      {cfg && bp.check.ok && (
-        <section className="card">
-          <h2>1. Billetera</h2>
-          {!wallet && (
-            <>
-              {wallets.length === 0 && (
-                <p>
-                  No se detectó ninguna billetera CIP-30. Instala <b>Lace</b> o <b>Eternl</b>, ponla en <b>Preprod</b> y recarga la página.{" "}
-                  <button className="link" onClick={() => setWallets(detectWallets(cardano()))}>
-                    Buscar de nuevo
+        {cfg && bp.check.ok && (
+          <section className="card">
+            <h2>
+              <span className="step-badge" aria-hidden="true">1</span> Billetera
+            </h2>
+            {!wallet && (
+              <>
+                {wallets.length === 0 && (
+                  <p>
+                    No se detectó ninguna billetera CIP-30. Instala <b>Lace</b> o <b>Eternl</b>, ponla en <b>Preprod</b> y recarga la página.{" "}
+                    <button className="link" onClick={() => setWallets(detectWallets(cardano()))}>
+                      Buscar de nuevo
+                    </button>
+                  </p>
+                )}
+                <div className="row">
+                  {wallets.map((w) => (
+                    <button key={w.key} className="wallet-btn" disabled={connecting} onClick={() => connect(w.key)}>
+                      {w.icon && <img src={w.icon} alt="" width={20} height={20} />} Conectar {w.name}
+                    </button>
+                  ))}
+                </div>
+                {connecting && (
+                  <p className="muted loading-line" role="status">
+                    <span className="spinner" aria-hidden="true" /> Conectando… acepta el acceso en la billetera.
+                  </p>
+                )}
+              </>
+            )}
+            {wallet && (
+              <div>
+                <p className="wallet-line">
+                  <b>{wallet.name}</b> · red:{" "}
+                  {wallet.networkId === 0 ? <span className="ok">Preprod (networkId 0)</span> : <span className="bad">networkId {wallet.networkId}</span>}{" "}
+                  · <span className="mono" title={wallet.changeAddress}>{shorten(wallet.changeAddress, 16, 8)}</span>{" "}
+                  <button className="link" disabled={busy} onClick={disconnect}>
+                    Desconectar
                   </button>
                 </p>
-              )}
-              <div className="row">
-                {wallets.map((w) => (
-                  <button key={w.key} disabled={connecting} onClick={() => connect(w.key)}>
-                    {w.icon && <img src={w.icon} alt="" width={18} height={18} />} Conectar {w.name}
-                  </button>
+                {netError && <p className="banner bad">{netError}</p>}
+                {notes.map((n) => (
+                  <p key={n} className="banner warn">
+                    {n}
+                  </p>
                 ))}
               </div>
-              {connecting && <p className="muted">Conectando… acepta el acceso en la billetera.</p>}
-            </>
-          )}
-          {wallet && (
-            <div>
-              <p>
-                <b>{wallet.name}</b> · red:{" "}
-                {wallet.networkId === 0 ? <span className="ok">Preprod (networkId 0)</span> : <span className="bad">networkId {wallet.networkId}</span>}{" "}
-                · <span className="mono" title={wallet.changeAddress}>{shorten(wallet.changeAddress, 16, 8)}</span>{" "}
-                <button className="link" disabled={busy} onClick={disconnect}>
-                  Desconectar
-                </button>
-              </p>
-              {netError && <p className="banner bad">{netError}</p>}
-              {notes.map((n) => (
-                <p key={n} className="banner warn">
-                  {n}
-                </p>
-              ))}
-            </div>
-          )}
-        </section>
-      )}
+            )}
+          </section>
+        )}
 
-      {slowWallet && (
-        <p className="banner warn" role="status">
-          {slowWallet === "signTx"
-            ? "Esperando tu firma en la billetera. Revisa la ventana de Lace/Eternl."
-            : `Esperando respuesta de la billetera (${slowWallet})… Abre Lace/Eternl: puede estar sincronizando o pidiendo una confirmación.`}
-        </p>
-      )}
+        {slowWallet && (
+          <p className="banner warn loading-line" role="status">
+            <span className="spinner" aria-hidden="true" />
+            {slowWallet === "signTx"
+              ? "Esperando tu firma en la billetera. Revisa la ventana de Lace/Eternl."
+              : `Esperando respuesta de la billetera (${slowWallet})… Abre Lace/Eternl: puede estar sincronizando o pidiendo una confirmación.`}
+          </p>
+        )}
 
-      {error && <ErrorBox error={error} onClose={() => setError(null)} />}
+        {error && <ErrorBox error={error} onClose={() => setError(null)} />}
 
-      {tx && (
-        <section className={`card ${tx.failed ? "error" : tx.done ? "success" : "pending"}`}>
-          <b>{tx.what}</b>: {tx.failed ? "no se completó." : PROGRESS_TEXT[tx.progress]}
-          {tx.txHash && (
-            <p>
-              Transacción:{" "}
-              <a href={EXPLORER_TX + tx.txHash} target="_blank" rel="noopener noreferrer" className="mono">
-                {shorten(tx.txHash, 12, 8)}
-              </a>{" "}
-              (Cardanoscan preprod)
+        {tx && (
+          <section className={`card ${tx.failed ? "error" : tx.done ? "success" : "pending"}`} role="status" aria-live="polite">
+            <p className="loading-line">
+              {!tx.done && !tx.failed && <span className="spinner" aria-hidden="true" />}
+              <span>
+                <b>{tx.what}</b>: {tx.failed ? "no se completó." : PROGRESS_TEXT[tx.progress]}
+              </span>
             </p>
-          )}
-          {(tx.done || tx.failed) && (
-            <button className="link" onClick={() => setTx(null)}>
-              Cerrar
-            </button>
-          )}
-        </section>
-      )}
+            {tx.txHash && (
+              <p>
+                Transacción:{" "}
+                <a href={EXPLORER_TX + tx.txHash} target="_blank" rel="noopener noreferrer" className="mono">
+                  {shorten(tx.txHash, 12, 8)}
+                </a>{" "}
+                (Cardanoscan preprod)
+              </p>
+            )}
+            {(tx.done || tx.failed) && (
+              <button className="link" onClick={() => setTx(null)}>
+                Cerrar
+              </button>
+            )}
+          </section>
+        )}
 
-      {ctx && (
-        <>
-          <nav className="tabs">
-            <button className={tab === "mine" ? "active" : ""} onClick={() => setTab("mine")}>
-              Mis contratos
-            </button>
-            <button className={tab === "create" ? "active" : ""} onClick={() => setTab("create")}>
-              Crear
-            </button>
-          </nav>
-          {tab === "create" ? <CreatePanel ctx={ctx} onCreated={() => setTab("mine")} /> : <ContractsPanel ctx={ctx} />}
-        </>
-      )}
+        {ctx && (
+          <>
+            <nav className="tabs" aria-label="Secciones de la app">
+              <button className={tab === "mine" ? "active" : ""} aria-pressed={tab === "mine"} onClick={() => setTab("mine")}>
+                Mis contratos
+              </button>
+              <button className={tab === "create" ? "active" : ""} aria-pressed={tab === "create"} onClick={() => setTab("create")}>
+                Crear
+              </button>
+            </nav>
+            {tab === "create" ? <CreatePanel ctx={ctx} onCreated={() => setTab("mine")} /> : <ContractsPanel ctx={ctx} />}
+          </>
+        )}
 
-      <footer className="muted">
-        <p>
-          ¿Sin tADA? Faucet oficial:{" "}
-          <a href="https://docs.cardano.org/cardano-testnets/tools/faucet" target="_blank" rel="noopener noreferrer">
-            docs.cardano.org/cardano-testnets/tools/faucet
-          </a>{" "}
-          (elige Preprod). Esta web nunca pide tu frase semilla: solo firma con tu billetera.
-        </p>
+      </main>
+      <footer className="app-footer muted">
+        <div className="container">
+          <p>
+            ¿Sin tADA? Faucet oficial:{" "}
+            <a href="https://docs.cardano.org/cardano-testnets/tools/faucet" target="_blank" rel="noopener noreferrer">
+              docs.cardano.org/cardano-testnets/tools/faucet
+            </a>{" "}
+            (elige Preprod). Esta web nunca pide tu frase semilla: solo firma con tu billetera.
+          </p>
+        </div>
       </footer>
     </div>
   );

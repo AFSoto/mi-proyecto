@@ -1,0 +1,393 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Cauce: token streaming for Cardano (pitch)</title>
+<!--
+  Source of pitch/Cauce-pitch.pdf. One <section> = one 16:9 page.
+  Regenerate the PDF by printing this file with any Chromium-based browser
+  (no margins, no headers/footers, "background graphics" on), for example:
+    chrome --headless=new --no-pdf-header-footer --print-to-pdf=Cauce-pitch.pdf pitch.html
+  Palette and logo match frontend/src/styles.css and frontend/public/favicon.svg.
+-->
+<style>
+  @page { size: 1280px 720px; margin: 0; }
+  :root {
+    --ink: #0b2b33; --ink-2: #12404b; --accent: #2ee6c5; --accent-2: #5aa9ff;
+    --primary: #0f766e; --primary-soft: #e6f6f3;
+    --text: #10212a; --text-2: #33454f; --muted: #52616b;
+    --bg: #f5f7f8; --surface: #ffffff; --border: #dbe3e7;
+    --warn: #6b4e00; --warn-bg: #fff7e0; --warn-border: #f0d58a;
+    --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    --mono: ui-monospace, "Cascadia Mono", "SFMono-Regular", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body { font-family: var(--font); color: var(--text); -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  a { color: var(--primary); text-decoration: none; }
+  code, .mono { font-family: var(--mono); font-size: 0.92em; }
+
+  .slide {
+    width: 1280px; height: 720px; overflow: hidden; position: relative;
+    page-break-after: always; break-after: page;
+    background: var(--bg); padding: 56px 72px 64px;
+    display: flex; flex-direction: column;
+  }
+  .slide:last-child { page-break-after: auto; break-after: auto; }
+  .slide.dark { background: linear-gradient(135deg, var(--ink) 0%, var(--ink-2) 100%); color: #fff; }
+  .slide.dark a { color: var(--accent); }
+
+  .kicker { font-size: 15px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--primary); margin: 0 0 8px; }
+  .dark .kicker { color: var(--accent); }
+  h1 { font-size: 40px; line-height: 1.15; margin: 0 0 22px; color: var(--ink); letter-spacing: -.01em; }
+  .dark h1 { color: #fff; }
+  h3 { font-size: 19px; margin: 0 0 8px; color: var(--ink); }
+  p, li { font-size: 18px; line-height: 1.5; color: var(--text-2); }
+  p { margin: 0 0 12px; }
+  ul { margin: 0; padding-left: 22px; }
+  li { margin-bottom: 7px; }
+  li::marker { color: var(--primary); }
+  strong { color: var(--text); }
+  .dark p, .dark li { color: #d6e6ea; }
+  .dark strong { color: #fff; }
+
+  .footer {
+    position: absolute; left: 72px; right: 72px; bottom: 22px;
+    display: flex; justify-content: space-between; align-items: center;
+    font-size: 13px; color: var(--muted);
+  }
+  .dark .footer { color: #9fc0c8; }
+  .footer .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; color: var(--ink); }
+  .dark .footer .brand { color: #fff; }
+
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+  .grid3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 20px; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 20px 22px; box-shadow: 0 1px 2px rgba(11,43,51,.06), 0 4px 16px rgba(11,43,51,.06); }
+  .card p, .card li { font-size: 16.5px; }
+  .card.accent { border-top: 4px solid var(--primary); }
+  .card.blue { border-top: 4px solid var(--accent-2); }
+  .tag { display: inline-block; font-size: 12.5px; font-weight: 700; letter-spacing: .04em; padding: 3px 9px; border-radius: 999px; background: var(--primary-soft); color: var(--primary); margin-bottom: 10px; }
+  .tag.new { background: #e8f1ff; color: #1d4f91; }
+  .tag.warn { background: var(--warn-bg); color: var(--warn); border: 1px solid var(--warn-border); }
+
+  table { border-collapse: collapse; width: 100%; font-size: 15.5px; }
+  th, td { text-align: left; padding: 8px 12px; border-bottom: 1px solid var(--border); vertical-align: top; color: var(--text-2); }
+  th { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); background: #eef3f5; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  tr.hl td { background: var(--primary-soft); color: var(--text); font-weight: 600; }
+
+  .note { font-size: 13px; color: var(--muted); line-height: 1.45; margin: 0; }
+  .src { font-size: 12.5px; color: var(--muted); }
+  .banner { background: var(--warn-bg); border: 1px solid var(--warn-border); color: var(--warn); border-radius: 10px; padding: 10px 16px; font-size: 15px; font-weight: 600; margin-bottom: 16px; }
+
+  /* Title slide */
+  .title-wrap { margin-top: auto; margin-bottom: auto; }
+  .title-wrap .logo-row { display: flex; align-items: center; gap: 20px; margin-bottom: 28px; }
+  .title-wrap .name { font-size: 64px; font-weight: 800; letter-spacing: -.02em; color: #fff; }
+  .title-wrap .claim { font-size: 34px; font-weight: 700; line-height: 1.2; color: #fff; max-width: 900px; margin: 0 0 18px; }
+  .title-wrap .sub { font-size: 21px; color: #cfe3e8; max-width: 920px; }
+  .pill-row { display: flex; gap: 12px; margin-top: 30px; flex-wrap: wrap; }
+  .pill { border: 1px solid rgba(46,230,197,.5); color: var(--accent); border-radius: 999px; padding: 7px 16px; font-size: 15px; font-weight: 600; }
+
+  /* Flow diagram (architecture) */
+  .flow { display: grid; grid-template-columns: 1.15fr 40px 0.9fr 40px 1.15fr; align-items: center; }
+  .box { border-radius: 12px; padding: 14px 16px; background: var(--surface); border: 1px solid var(--border); font-size: 15px; color: var(--text-2); }
+  .box b { display: block; color: var(--ink); font-size: 16px; margin-bottom: 4px; }
+  .box.lib { border-left: 5px solid var(--muted); }
+  .box.ours { border-left: 5px solid var(--primary); }
+  .box + .box { margin-top: 10px; }
+  .arrow { text-align: center; color: var(--primary); font-size: 26px; font-weight: 700; }
+  .legend { display: flex; gap: 22px; font-size: 13.5px; color: var(--muted); margin-top: 14px; }
+  .legend span::before { content: ""; display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+  .legend .l-ours::before { background: var(--primary); }
+  .legend .l-lib::before { background: var(--muted); }
+
+  /* Split bar (CancelEarly) */
+  .split { display: flex; height: 38px; border-radius: 9px; overflow: hidden; font-size: 13.5px; font-weight: 700; color: #fff; margin: 8px 0 6px; }
+  .split div { display: flex; align-items: center; justify-content: center; }
+  .s-claimed { background: var(--ink-2); }
+  .s-earned { background: var(--primary); }
+  .s-back { background: #8fa3ad; }
+
+  .big { font-size: 34px; font-weight: 800; color: var(--ink); line-height: 1.1; }
+  .big small { font-size: 15px; font-weight: 600; color: var(--muted); display: block; margin-top: 4px; }
+  .check { color: var(--primary); font-weight: 800; }
+  .cross { color: #9aa8ae; font-weight: 800; }
+</style>
+</head>
+<body>
+
+<!-- 1. Title -->
+<section class="slide dark">
+  <div class="title-wrap">
+    <div class="logo-row">
+      <svg width="76" height="76" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#08222a"/><path d="M6 12c4-4 8 4 12 0s6-3 8-1" fill="none" stroke="#2ee6c5" stroke-width="2.6" stroke-linecap="round"/><path d="M6 18c4-4 8 4 12 0s6-3 8-1" fill="none" stroke="#5aa9ff" stroke-width="2.6" stroke-linecap="round"/><path d="M6 24c4-4 8 4 12 0s6-3 8-1" fill="none" stroke="#fff" stroke-opacity=".55" stroke-width="2.6" stroke-linecap="round"/></svg>
+      <span class="name">Cauce</span>
+    </div>
+    <p class="claim">Token streaming for Cardano: pay people by the second, stop safely at any time.</p>
+    <p class="sub">Per-second payroll in stablecoins with on-chain early cancel, plus vesting tranches for token projects, built on the IOG ContractsLibrary linear vesting contract. Live on Cardano preprod.</p>
+    <div class="pill-row">
+      <span class="pill">Cardano DevX Hackathon · December 2026</span>
+      <span class="pill">Andres Felipe Soto Quintero</span>
+      <span class="pill">github.com/AFSoto/mi-proyecto</span>
+    </div>
+  </div>
+  <div class="footer"><span>Pitch deck</span><span>1 / 10</span></div>
+</section>
+
+<!-- 2. Problem -->
+<section class="slide">
+  <p class="kicker">The problem</p>
+  <h1>Vesting is solved. Paying people over time is not.</h1>
+  <div class="grid2">
+    <div class="card blue">
+      <span class="tag">Customer 1 · token projects</span>
+      <h3>Distribute a token to team and investors</h3>
+      <ul>
+        <li>Cliffs and monthly tranches.</li>
+        <li>Once locked, the tokens belong to the beneficiary. Nobody can take them back.</li>
+        <li>Existing linear vesting contracts, including ContractsLibrary, already cover this.</li>
+      </ul>
+    </div>
+    <div class="card accent">
+      <span class="tag">Customer 2 · companies paying people</span>
+      <h3>Pay employees and freelancers continuously, in a stablecoin</h3>
+      <ul>
+        <li>Work relationships end. If the company <strong>cannot stop</strong> the payment, it will not lock a salary up front.</li>
+        <li>If the company <strong>can stop it arbitrarily</strong>, the worker has no guarantee for work already done.</li>
+        <li>Linear vesting only lets the locker recover funds <em>after</em> the schedule ends: it cannot stop a salary halfway.</li>
+      </ul>
+    </div>
+  </div>
+  <p style="margin-top:22px;font-size:19px"><strong>The missing piece:</strong> a stop rule that both sides can trust, enforced by the contract and not by the company's goodwill.</p>
+  <div class="footer"><span class="brand">Cauce</span><span>2 / 10</span></div>
+</section>
+
+<!-- 3. Solution + demo -->
+<section class="slide">
+  <p class="kicker">The solution</p>
+  <h1>One platform, two uses, one guarantee</h1>
+  <div class="grid2" style="grid-template-columns: 1fr 1.08fr">
+    <div>
+      <ul>
+        <li><strong>Per-second streams</strong> in ada or any native token. The worker withdraws what was earned at any moment.</li>
+        <li><strong>CancelEarly</strong> (new on-chain rule): the company stops the stream; in the same transaction the worker receives <strong>everything earned</strong>, and only the unearned part returns.</li>
+        <li><strong>Seal token</strong>: minted only when a stream is created valid and fully funded, so fake or empty streams are ignored.</li>
+        <li><strong>Vesting tranches</strong>: several irrevocable cliffs or linear tranches in one transaction, using ContractsLibrary unchanged.</li>
+      </ul>
+    </div>
+    <div class="card">
+      <span class="tag new">Real run on preprod</span>
+      <h3>1,000 tUSD streamed over 60 minutes</h3>
+      <div class="split">
+        <div class="s-claimed" style="width:8.9%">&nbsp;</div>
+        <div class="s-earned" style="width:14.0%">&nbsp;</div>
+        <div class="s-back" style="width:77.1%">770.83 back to company</div>
+      </div>
+      <p class="note" style="margin-bottom:10px">Dark: 88.89 claimed by the worker after ~5 min. Green: 140.28 paid to the worker by CancelEarly. Total to worker 229.166666 + company 770.833334 = 1,000. Seal burned.</p>
+      <table>
+        <tr><td>Create stream (+ seal, + platform fee)</td><td><a href="https://preprod.cardanoscan.io/transaction/7ef4fffb068579eeb5010082b04fd7db0cf66d51e41c6a4bfa0b7536fd0bbb7a" class="mono">7ef4fffb…bb7a</a></td></tr>
+        <tr><td>Partial claim by the worker</td><td><a href="https://preprod.cardanoscan.io/transaction/3c3350f09001f650b8c7ee7981c21f7abf5970453bf9e36bc13340ae897a7fcb" class="mono">3c3350f0…7fcb</a></td></tr>
+        <tr><td>CancelEarly by the company</td><td><a href="https://preprod.cardanoscan.io/transaction/737f53ca08201630f97fe59e7e5206c401ca2d3be68966c80b346fd64eeaef3a" class="mono">737f53ca…ef3a</a></td></tr>
+      </table>
+      <p class="note" style="margin-top:8px">Links open preprod.cardanoscan.io. Web dApp: <code>just frontend</code> with a Lace or Eternl wallet on preprod.</p>
+    </div>
+  </div>
+  <div class="footer"><span class="brand">Cauce</span><span>3 / 10</span></div>
+</section>
+
+<!-- 4. Why Cardano / why now -->
+<section class="slide">
+  <p class="kicker">Why Cardano, why now</p>
+  <h1>A proven business elsewhere, an open gap on Cardano</h1>
+  <div class="grid2">
+    <div class="card">
+      <h3>What the market shows</h3>
+      <ul>
+        <li><strong>Streamflow (Solana)</strong> is a revenue-generating token distribution platform, earning mostly from vesting for projects: about <strong>$174k revenue in 30 days</strong> and <strong>$3.19M cumulative</strong>.<br><span class="src">Source: DefiLlama, Streamflow page, as read on 10 Dec 2026.</span></li>
+        <li><strong>Sablier (Ethereum)</strong> slowed its development in July 2026 after usage and revenue fell. <span class="tag warn" style="margin:0">to be verified</span></li>
+        <li><strong>Superfluid</strong> TVL fell from about $74.8M to about $5M. <span class="tag warn" style="margin:0">to be verified</span></li>
+        <li>We did not find a leading streaming or payroll platform on Cardano. <span class="tag warn" style="margin:0">own survey, to be verified</span></li>
+      </ul>
+      <p class="note" style="margin-top:6px">Reading: revenue in this sector comes from vesting; pure streaming products struggled. Cauce leads with vesting and adds payroll as the differentiator.</p>
+    </div>
+    <div class="card accent">
+      <h3>Why Cardano fits this product</h3>
+      <ul>
+        <li><strong>Deterministic transactions (eUTxO):</strong> the worker's payout and the fees are known before signing; a transaction either succeeds as shown or does not land.</li>
+        <li><strong>Native tokens:</strong> stablecoins and project tokens are locked directly, with no token approvals to manage.</li>
+        <li><strong>A reusable base:</strong> the IOG ContractsLibrary linear vesting contract and <code>cardano-init</code> let a solo developer build on IOG's reference contracts.</li>
+        <li><strong>Stablecoins exist on Cardano</strong> (for example USDM, iUSD, DJED), the asset payroll needs.</li>
+      </ul>
+    </div>
+  </div>
+  <div class="footer"><span class="brand">Cauce</span><span>4 / 10</span></div>
+</section>
+
+<!-- 5. Product & architecture -->
+<section class="slide">
+  <p class="kicker">Product and architecture</p>
+  <h1>Built on ContractsLibrary, extended where it stops</h1>
+  <div class="flow">
+    <div>
+      <div class="box ours"><b>stream validator (Aiken, Plutus V3)</b>Mint: seal policy. Spend: Claim, Cancel (library logic) and <strong>CancelEarly</strong> (new).</div>
+      <div class="box lib"><b>linear_vesting validator</b>IOG ContractsLibrary v0.2.0, unchanged. Its hash is checked to be byte-identical to the library's.</div>
+    </div>
+    <div class="arrow">→</div>
+    <div class="box" style="text-align:center"><b>blueprint/plutus.json</b>CIP-57 interface from <code>cardano-init</code></div>
+    <div class="arrow">→</div>
+    <div>
+      <div class="box ours"><b>SDK + CLI (TypeScript, MeshJS)</b>Create, claim, cancel early, recover, tranches, platform fee. Uses <code>@contracts-library/meshjs</code>.</div>
+      <div class="box ours"><b>Web dApp (React + Vite)</b>CIP-30 wallets, live counters, full cost review before every signature.</div>
+    </div>
+  </div>
+  <div class="legend"><span class="l-ours">New in this hackathon</span><span class="l-lib">Pre-existing component (ContractsLibrary)</span></div>
+  <div class="grid3" style="margin-top:22px">
+    <div class="card"><h3>Company</h3><p>Creates streams or tranches in batches, cancels early, recovers unclaimed funds after a grace period.</p></div>
+    <div class="card"><h3>Worker / beneficiary</h3><p>Watches earnings grow every second and withdraws at any time. Pays no platform fee.</p></div>
+    <div class="card"><h3>Tested end to end</h3><p>Yaci DevKit devnet in <code>just test</code>; deployed and exercised on preprod.</p></div>
+  </div>
+  <div class="footer"><span class="brand">Cauce</span><span>5 / 10</span></div>
+</section>
+
+<!-- 6. Security -->
+<section class="slide">
+  <p class="kicker">Security</p>
+  <h1>The contract, not the company, protects the worker</h1>
+  <div class="grid2" style="grid-template-columns: 1.35fr 1fr">
+    <table>
+      <tr><th>Threat</th><th>Mitigation</th></tr>
+      <tr><td>Company cancels and underpays</td><td>Earned amount computed at the <strong>upper</strong> bound of the validity window; checked per asset.</td></tr>
+      <tr><td>Worker takes unearned money</td><td>Claim uses the <strong>lower</strong> bound (library rule).</td></tr>
+      <tr><td>Cancel after the stream ended</td><td>Rejected: after the end, the money belongs to the worker.</td></tr>
+      <tr><td>One payout counted for two streams</td><td>Each payout is tagged with the reference of the stream it settles.</td></tr>
+      <tr><td>Fake or underfunded stream</td><td>Seal token minted only with a valid datum and the full deposit.</td></tr>
+      <tr><td>Terms edited halfway</td><td>Continuations must keep address and datum, with no extra tokens.</td></tr>
+    </table>
+    <div>
+      <div class="card" style="margin-bottom:14px">
+        <div class="big">117<small>Aiken checks, including attack tests (underpay, rounding, double satisfaction, tampered datum)</small></div>
+      </div>
+      <div class="card" style="margin-bottom:14px">
+        <div class="big">71<small>off-chain tests against a live local devnet, including transactions the node must reject</small></div>
+      </div>
+      <p class="note">Latest local run of <code>just test</code>, 12 Dec 2026. Every stage went through a dedicated security review before commit. Known limitations (for example, the platform fee is not enforced on-chain) are listed openly in the README and <code>spec/stream.md</code>.</p>
+    </div>
+  </div>
+  <div class="footer"><span class="brand">Cauce</span><span>6 / 10</span></div>
+</section>
+
+<!-- 7. Business model -->
+<section class="slide">
+  <p class="kicker">Business model</p>
+  <h1>0.25% of the amount locked, paid by the creator</h1>
+  <div class="grid2" style="grid-template-columns: 1fr 1.25fr">
+    <div>
+      <ul>
+        <li>Every creation transaction (streams and tranches) adds <strong>one output to the platform</strong>: 0.25% of the locked total, in the locked asset.</li>
+        <li>Paid by the company or project. <strong>Never taken from the streamed funds</strong>; the worker pays nothing.</li>
+        <li>The ledger requires a minimum of ada in every output (about 0.97 ada, or 1.16 ada with tUSD on preprod). When 0.25% is smaller, the output is topped up and the platform keeps the top-up: a <strong>floor per contract</strong>.</li>
+        <li>Shown itemised before signing, from the same numbers the transaction uses. Configurable: 0 to 1%, optional fixed part.</li>
+      </ul>
+    </div>
+    <div>
+      <table>
+        <tr><th>Contract created</th><th>0.25%</th><th>Platform receives</th></tr>
+        <tr><td>Stream of 1,000 tUSD</td><td>2.5 tUSD</td><td>2.5 tUSD + 1.15508 ada</td></tr>
+        <tr><td>Stream of 10,000 tUSD</td><td>25 tUSD</td><td>25 tUSD + 1.15508 ada</td></tr>
+        <tr><td>Stream of 10 ada</td><td>0.025 ada</td><td>0.96975 ada (min-ADA floor)</td></tr>
+        <tr><td>Stream of 1,000 ada</td><td>2.5 ada</td><td>2.5 ada</td></tr>
+      </table>
+      <p class="note" style="margin-top:10px">Computed with preprod protocol parameters (README, "Platform fee").</p>
+      <div class="card" style="margin-top:14px;padding:14px 18px">
+        <p style="margin:0;font-size:15.5px"><strong>Reference price:</strong> Streamflow on Solana lists 0.19% on vesting contracts and 0.5% on token locks, each plus a flat 0.21 SOL service fee.<br><span class="src">Source: <a href="https://docs.streamflow.finance/en/articles/9675153-individual-vs-business-costs-of-using-streamflow">Streamflow official docs, "Individual vs Business costs"</a>.</span></p>
+      </div>
+    </div>
+  </div>
+  <div class="footer"><span class="brand">Cauce</span><span>7 / 10</span></div>
+</section>
+
+<!-- 8. Illustrative profitability -->
+<section class="slide">
+  <p class="kicker">Potential profitability</p>
+  <h1>Revenue scales with the value people lock</h1>
+  <div class="banner">ILLUSTRATIVE SCENARIO. Hypothetical volumes chosen to show the mechanics. Not a forecast, not a target, not based on traction data.</div>
+  <div class="grid2" style="grid-template-columns: 1.2fr 1fr">
+    <div>
+      <table>
+        <tr><th class="num">New value locked per month (hypothetical)</th><th class="num">Fee revenue per month at 0.25%</th><th class="num">Per year</th></tr>
+        <tr><td class="num">$100,000</td><td class="num">$250</td><td class="num">$3,000</td></tr>
+        <tr><td class="num">$500,000</td><td class="num">$1,250</td><td class="num">$15,000</td></tr>
+        <tr><td class="num">$1,000,000</td><td class="num">$2,500</td><td class="num">$30,000</td></tr>
+        <tr class="hl"><td class="num">$5,000,000</td><td class="num">$12,500</td><td class="num">$150,000</td></tr>
+        <tr><td class="num">$20,000,000</td><td class="num">$50,000</td><td class="num">$600,000</td></tr>
+      </table>
+      <p class="note" style="margin-top:10px">Formula: revenue = value locked in new contracts × 0.0025. Per year = per month × 12, at a constant volume.</p>
+    </div>
+    <div class="card">
+      <h3>Explicit assumptions</h3>
+      <ul>
+        <li>Fee 0.25%, no fixed part (the shipped default).</li>
+        <li>Values in USD, as if locked in stablecoins; fees in project tokens carry their price risk.</li>
+        <li>Min-ADA top-ups ignored: about 1 extra ada per creation transaction (always for token contracts, and for ada contracts under ~390 ada), so the table understates revenue.</li>
+        <li>No costs modelled (infrastructure, provider keys, audit, support). This is gross fee revenue.</li>
+        <li>The fee is collected by the SDK and the web, not enforced on-chain (on the roadmap).</li>
+      </ul>
+    </div>
+  </div>
+  <div class="footer"><span class="brand">Cauce</span><span>8 / 10</span></div>
+</section>
+
+<!-- 9. Competition -->
+<section class="slide">
+  <p class="kicker">Competition</p>
+  <h1>Vesting and payroll in one product</h1>
+  <table>
+    <tr><th>Product</th><th>Chain</th><th>Vesting / tranches</th><th>Per-second payroll</th><th>Early cancel, worker paid on-chain</th><th>Fee</th></tr>
+    <tr class="hl"><td>Cauce</td><td>Cardano</td><td><span class="check">Yes</span> (ContractsLibrary)</td><td><span class="check">Yes</span></td><td><span class="check">Yes</span> (CancelEarly)</td><td>0.25% of the amount locked</td></tr>
+    <tr><td>VestPad</td><td>Cardano (same hackathon)</td><td><span class="check">Yes</span></td><td><span class="cross">No</span></td><td><span class="cross">No</span></td><td>n/a</td></tr>
+    <tr><td>ContractsLibrary linear vesting</td><td>Cardano</td><td><span class="check">Yes</span> (one schedule per lock)</td><td>Linear release only</td><td><span class="cross">No</span> (recovery only after the end)</td><td>Open source building block</td></tr>
+    <tr><td>Streamflow</td><td>Solana</td><td><span class="check">Yes</span></td><td><span class="check">Yes</span></td><td>Not on Cardano</td><td>0.19% vesting, 0.5% locks, + 0.21 SOL</td></tr>
+  </table>
+  <p class="note" style="margin-top:12px">VestPad: vesting only, per our reading of its public repository (github.com/XirGabby/vestpad) during the hackathon. Streamflow fees: official docs (see page 7). ContractsLibrary: <code>contracts-library-aiken</code> v0.2.0, the component Cauce builds on.</p>
+  <div class="grid3" style="margin-top:14px">
+    <div class="card" style="padding:14px 20px"><h3>Differentiator</h3><p>A stop rule for salaries that protects both sides, enforced by the validator.</p></div>
+    <div class="card" style="padding:14px 20px"><h3>Trust signals</h3><p>Seal tokens for genuine streams, look-alike token warnings, policy ids shown in the app.</p></div>
+    <div class="card" style="padding:14px 20px"><h3>Fair price</h3><p>Same order of magnitude as the reference player, charged only to the creator.</p></div>
+  </div>
+  <div class="footer"><span class="brand">Cauce</span><span>9 / 10</span></div>
+</section>
+
+<!-- 10. Roadmap, team, links -->
+<section class="slide dark">
+  <p class="kicker">Roadmap, team and links</p>
+  <h1>From preprod to real payroll</h1>
+  <div class="grid3" style="grid-template-columns: 1.2fr 1fr 1fr; gap: 32px">
+    <div>
+      <h3 style="color:#fff">Roadmap</h3>
+      <ul>
+        <li>Enforce the platform fee on-chain (for example, as a seal minting condition).</li>
+        <li>Seals for tranches, and cancelable tranches for projects that want them.</li>
+        <li>External audit, then mainnet with real stablecoins (USDM, iUSD, DJED).</li>
+        <li>Hosted web with a backend for the provider key; tranche recovery and batch creation in the web.</li>
+      </ul>
+    </div>
+    <div>
+      <h3 style="color:#fff">Team</h3>
+      <p><strong>Andres Felipe Soto Quintero</strong><br>Solo developer: contracts, transactions, web, deployment.<br><a href="https://github.com/AFSoto">github.com/AFSoto</a></p>
+      <h3 style="color:#fff;margin-top:18px">Built with</h3>
+      <p>cardano-init, IOG ContractsLibrary (linear vesting), Aiken, MeshJS, Yaci DevKit, React + Vite.</p>
+    </div>
+    <div>
+      <h3 style="color:#fff">Links</h3>
+      <p>Repository<br><a href="https://github.com/AFSoto/mi-proyecto">github.com/AFSoto/mi-proyecto</a></p>
+      <p>stream script on preprod<br><a href="https://preprod.cardanoscan.io/address/addr_test1wr6fqv4szjf6xtarrrezklz0j9a4djcq4hxau4m2v2l23cgnlxyyg" class="mono" style="font-size:13px">addr_test1wr6fqv4s…nlxyyg</a></p>
+      <p>Try it<br><code style="color:#fff">just frontend</code> (preprod, Lace or Eternl)</p>
+      <p>Script hashes, policy ids and all demo transactions: README, "Preprod deployment".</p>
+    </div>
+  </div>
+  <div class="footer"><span class="brand">Cauce</span><span>10 / 10</span></div>
+</section>
+
+</body>
+</html>

@@ -8,6 +8,8 @@ The same platform creates **vesting tranches** for a project's team and investor
 
 > Built for the Cardano DevX Hackathon (December 2026). Scaffolded with [`cardano-init`](https://github.com/input-output-hk/cardano-init) (first commit `c711359`), deployed on **Cardano preprod**.
 
+**Pitch deck:** [`pitch/Cauce-pitch.pdf`](pitch/Cauce-pitch.pdf) (10 pages, including the business model and an illustrative revenue scenario; source in [`pitch/pitch.html`](pitch/pitch.html)).
+
 ## Team
 
 | Member | Role |
@@ -334,4 +336,4 @@ A persistent local devnet for manual work: `just -f devnet/Justfile dev` (writes
 
 ## License
 
-Apache License 2.0, as declared in `on-chain/aiken.toml`. The ContractsLibrary and Aiken stdlib dependencies are also Apache-2.0.
+Apache License 2.0 (see [`LICENSE`](LICENSE)), as declared in `on-chain/aiken.toml`. The ContractsLibrary and Aiken stdlib dependencies are also Apache-2.0.

@@ -305,7 +305,7 @@ vesting that ends when the employee leaves), it creates the tranches at the
 |---|---|
 | Inputs | Company wallet UTxOs, one of them chosen as the `seed`. |
 | Mint | `+1` of `seal_name(seed, i)` for `i = 0..n-1` under the `stream` policy, redeemer `CreateStreams { seed }`. The `stream` script (or a reference to it) is attached as the minting script. |
-| Outputs | Stream `i`: at the `stream` address, inline `VestingDatum`, value = `total` of each listed asset + min-ada + seal `i`. Optionally the protocol fee output. |
+| Outputs | Stream `i`: at the `stream` address, inline `VestingDatum`, value = `total` of each listed asset + min-ada + seal `i`. Optionally ONE platform fee output (see "Platform fee"). |
 
 The chain now checks the datum and the funding of `stream` UTxOs at creation
 (see [Seal](#seal)). A UTxO sent to the address without minting a seal is not a
@@ -316,7 +316,7 @@ stream.
 | | |
 |---|---|
 | Inputs | Company wallet UTxOs. |
-| Outputs | One UTxO per tranche at the `linear_vesting` address, inline `VestingDatum`, holding at least `total` of each listed asset plus min-ada. |
+| Outputs | One UTxO per tranche at the `linear_vesting` address, inline `VestingDatum`, holding at least `total` of each listed asset plus min-ada. Plus ONE platform fee output over the summed totals of all tranches (see "Platform fee"). |
 
 For tranches the builder MUST enforce `start_time < end_time < recovery_time`,
 a sorted bundle with `total > 0`, an inline datum and no unlisted tokens. **The
@@ -584,12 +584,45 @@ that the rules above leave open:
 
 ## Platform fee (off-chain only)
 
-Every creation transaction built by the SDK (streams and tranches) adds one
-extra output of `PLATFORM_FEE_LOVELACE` to `PLATFORM_FEE_ADDRESS` (both in
-`off-chain/.env`; a blank address disables it; between 1 and 100 ada). **No validator
-checks it**: the contracts do not know the platform, so anyone building their
-own transaction can skip the fee. It is a business convention of this SDK and
-its web, not a protocol rule, and it never touches the streamed funds.
+Every creation transaction built by the SDK (streams and tranches) adds **one**
+extra output to `PLATFORM_FEE_ADDRESS`, made of a percentage of what is
+created plus a fixed part. **No validator checks it**: the contracts do not
+know the platform, so anyone building their own transaction can skip the fee.
+It is a business convention of this SDK and its web, not a protocol rule, and
+it never touches the streamed funds (it is paid from the creator's wallet on
+top of them).
+
+Configuration (`off-chain/.env`; the web has its own equivalents):
+
+| Variable | Meaning | Range | Blank |
+|----------|---------|-------|-------|
+| `PLATFORM_FEE_ADDRESS` | Receiving address (same network, with a payment credential) | | no fee at all |
+| `PLATFORM_FEE_BPS` | Percentage in basis points (100 = 1 %) | integer 0..100 | 25 (0.25 %) |
+| `PLATFORM_FEE_LOVELACE` | Fixed part, lovelace | integer 0..5 000 000 | 0 |
+
+Values must be digits only; anything else, or out of range, is refused.
+
+Computation (`computePlatformFee` in `off-chain/src/fee.ts`), for the
+transaction's summed totals `T[a]` per asset `a` (the scheduled `total`s of
+every stream / tranche of the transaction, not their min-ada deposits):
+
+- `percent[a] = floor(T[a] * bps / 10 000)` in integer (BigInt) arithmetic,
+  so it rounds down; assets whose percent is 0 are left out. Totals are summed
+  **before** rounding.
+- An ADA total pays its percent in lovelace (added to the fixed part); a tUSD
+  (or any token) total pays its percent in that token.
+- Output lovelace = `max(fixed + percent[lovelace], minUTxO)`, where `minUTxO`
+  is the ledger minimum of that very output (address + tokens), from the
+  chain's `coinsPerUtxoSize` (4310 lovelace/byte by default when no
+  parameters are at hand). The difference is reported as `minAdaTopUp`.
+- No output when there is nothing to charge (bps 0 or every percent rounds to
+  0, and fixed 0).
+
+The breakdown (`percent`, `fixedLovelace`, `minUtxo`, `minAdaTopUp`,
+`outputValue`, `totalCharged`) is shown to the creator **before signing**
+(`StreamflowContract.previewCreateFee`, and `platformFee` in the result of
+`createStreams` / `createTranches`). The creator's wallet must hold the
+fee on top of the amounts it locks, or the SDK refuses before building.
 
 ## Test token tUSD
 

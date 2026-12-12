@@ -18,6 +18,7 @@ The same platform creates **vesting tranches** for a project's team and investor
 
 - [The problem](#the-problem)
 - [Features](#features)
+- [Platform fee (business model)](#platform-fee-business-model)
 - [Architecture](#architecture)
 - [What comes from ContractsLibrary and what is new](#what-comes-from-contractslibrary-and-what-is-new)
 - [Security](#security)
@@ -49,9 +50,46 @@ Cauce adds the missing piece: **`CancelEarly`**, an on-chain rule that settles a
 - **Seal token**: every genuine stream carries a unique token minted by the contract only when the stream is created with a valid datum and the full deposit. Fake or underfunded UTxOs at the script address are ignored by the contract and by the app.
 - **Vesting tranches**: several irrevocable tranches (cliffs or linear) created in one transaction, using the ContractsLibrary `linear_vesting` validator unchanged.
 - **Batching**: several streams created in one transaction, several claims or cancels in one transaction, within measured limits (see [Security](#security)).
-- **Platform fee**: each creation transaction built by the SDK or the web pays a small fixed fee in ada to the platform address (2 ada on the preprod deployment), shown to the user before signing.
+- **Platform fee**: each creation transaction built by the SDK or the web pays 0.25% of the locked amount (in the locked asset) to the platform address, itemised before signing; see [Platform fee](#platform-fee-business-model).
 - **Web dApp** for preprod: CIP-30 wallets (Lace, Eternl), live counters, review screen with platform and network fees before every signature, Cardanoscan links. The web opens on a "Cauce" landing page.
 - **CLI** for every operation (`just -f off-chain/Justfile --list`).
+
+## Platform fee (business model)
+
+Every creation transaction (streams and vesting tranches) built by the SDK or the web adds **one extra output** to the platform address, paid by the company that creates the contract. It is never taken from the streamed funds, and the worker pays nothing.
+
+```
+percent[asset] = floor(locked_total[asset] * bps / 10_000)        (integer arithmetic, per asset)
+fee_ada        = fixed_lovelace + percent[ada]
+output_ada     = max(fee_ada, min_ada(fee output))                (ledger rule)
+min_ada_top_up = output_ada - fee_ada                             (also received by the platform)
+fee output     = output_ada + percent[every token]
+```
+
+`locked_total` is the sum of the scheduled totals of all streams or tranches in the transaction (not their min-ada deposits). Assets whose percentage rounds down to 0 are left out of the output.
+
+| Setting | Default | Allowed | Web variable | SDK / CLI variable |
+|---------|---------|---------|--------------|--------------------|
+| Percentage (basis points) | 25 (0.25%) | whole number 0..100 (max 1%) | `VITE_PLATFORM_FEE_BPS` | `PLATFORM_FEE_BPS` |
+| Fixed part (lovelace) | 0 | whole number 0..5,000,000 (max 5 ada) | `VITE_PLATFORM_FEE_LOVELACE` | `PLATFORM_FEE_LOVELACE` |
+| Address | web: the deployment's platform address; SDK / CLI: blank = no fee | a payment address of the network; `none` disables the fee in the web | `VITE_PLATFORM_FEE_ADDRESS` | `PLATFORM_FEE_ADDRESS` |
+
+Malformed or out-of-range values are configuration errors, never silently replaced. See [`frontend/.env.example`](frontend/.env.example) and [`off-chain/.env.example`](off-chain/.env.example).
+
+**The min-ADA floor.** The ledger requires every output to hold a minimum amount of ada, which depends on its size. For the fee output on preprod this is about **0.97 ada** (ada only) or **1.16 ada** (when it also carries tUSD). When the percentage is smaller, the output is topped up to that minimum and the platform receives the top-up. For small contracts this floor, not the percentage, is the real cost.
+
+Examples with the defaults (0.25%, no fixed part; min-ADA computed with preprod's protocol parameters):
+
+| Contract | Percentage | Fee output (what the platform receives) |
+|----------|------------|-----------------------------------------|
+| Stream of 1,000 tUSD | 2.5 tUSD | 2.5 tUSD + 1.15508 ada (min-ADA top-up, since the percentage charges no ada) |
+| Stream of 10,000 tUSD | 25 tUSD | 25 tUSD + 1.15508 ada |
+| Stream of 10 ada | 0.025 ada | 0.96975 ada (raised to the min-ADA; top-up 0.94475 ada) |
+| Stream of 1,000 ada | 2.5 ada | 2.5 ada (above the min-ADA, no top-up) |
+
+Before signing, the web shows the percentage and its amount, the fixed part, the min-ADA top-up, the fee total per asset, the network fee and the total that leaves the wallet. These numbers come from the same breakdown the SDK uses to build the fee output (`createStreams` / `createTranches` return it with the transaction), so the screen cannot show a different fee from the one being signed. The fee is an off-chain rule (see [Known limitations](#known-limitations)).
+
+For reference, [Streamflow on Solana](https://docs.streamflow.finance/en/articles/9675153-individual-vs-business-costs-of-using-streamflow) lists a 0.19% token fee on vesting contracts and 0.5% on token locks, each plus a flat 0.21 SOL service fee.
 
 ## Architecture
 
@@ -179,7 +217,7 @@ just frontend                            # http://127.0.0.1:5173 (Ctrl-C to stop
 `just frontend` builds the blueprint and the off-chain library first, installs the web's pinned dependencies (`npm ci`) and starts the Vite development server, so it works on a fresh clone.
 
 - **Provider key.** `VITE_BLOCKFROST_PROJECT_ID` is the only required setting. The web validates that it is a preprod key. Koios is not supported. Because the web has no backend, **the key is visible in the browser**: use a free, preprod-only project of your own.
-- **Deployment data.** The public values of the preprod deployment (stream script hash, reference script UTxO, tUSD policy id, platform fee address and amount) are defaults in the web's configuration; each can be overridden with a `VITE_*` variable documented in [`frontend/.env.example`](frontend/.env.example). The web reads the scripts from `blueprint/plutus.json` and refuses to send transactions if its `stream` hash differs from the deployed one, or if the blueprint is missing (run `just build`).
+- **Deployment data.** The public values of the preprod deployment (stream script hash, reference script UTxO, tUSD policy id, platform fee address) and the fee defaults (0.25%, no fixed part) are defaults in the web's configuration; each can be overridden with a `VITE_*` variable documented in [`frontend/.env.example`](frontend/.env.example). The web reads the scripts from `blueprint/plutus.json` and refuses to send transactions if its `stream` hash differs from the deployed one, or if the blueprint is missing (run `just build`).
 
 ### Configuration files
 
@@ -197,14 +235,14 @@ just frontend                            # http://127.0.0.1:5173 (Ctrl-C to stop
 
 What the web does:
 
-- **Create** a per-second payment (cancelable stream) or vesting tranches (irrevocable, ContractsLibrary `linear_vesting`): beneficiary, asset (ada or tUSD), amount, start, duration or interval, grace days before recovery. Before signing, a review shows the amount, the dates, the rate, the **platform fee and its address**, and the **network fee**.
+- **Create** a per-second payment (cancelable stream) or vesting tranches (irrevocable, ContractsLibrary `linear_vesting`): beneficiary, asset (ada or tUSD), amount, start, duration or interval, grace days before recovery. Before signing, a review shows the amount, the dates, the rate, the **platform fee** itemised (percentage, fixed part, min-ADA top-up, total per asset and its address), the contracts' min-ada deposit, the **network fee** and the **total that leaves the wallet**.
 - **My contracts** lists, as worker and as company, only streams holding exactly one valid seal: earned amount rising every second, withdrawn and available amounts, dates, the policy id of every asset, a genuine-tUSD mark and the `lookalike-tusd` and `short-recovery` warnings.
 - **Actions**: withdraw (partial or final), cancel early (showing first what the worker receives and what returns), recover after `recovery_time`, withdraw a tranche. After each submission the web shows the Cardanoscan link and keeps the buttons disabled until the transaction is confirmed and indexed.
 - **Clock**: transactions use the time of the latest block rather than the computer's clock (which can run several seconds ahead): withdraw and recover use the earlier of the two, cancel early the later of the two, with a minimum 60 s validity window.
 
 End-to-end check with two wallets (company and worker, both on preprod with tADA):
 
-1. Company: connect, create a per-second payment to the worker's address (for example 10 ada over 30 minutes), review the fees, sign, wait for "Confirmada".
+1. Company: connect, create a per-second payment to the worker's address (for example 10 ada over 30 minutes), review the fees (platform fee: 0.25% = 0.025 ada, topped up to the ~0.97 ada min-ADA of the fee output), sign, wait for "Confirmada".
 2. Worker: connect, open "Mis contratos"; the stream appears with its counter rising. After a few minutes, withdraw what is available.
 3. Company: cancel early, enter the worker's address, review the split, sign. The stream disappears; the worker has received everything earned.
 
@@ -224,7 +262,7 @@ The validators are deployed and exercised on **Cardano preprod** (network id 0).
 | `stream` reference script UTxO | `1a6211bc4b2be756e70596a3179cafae094779567d05682fe401b4e0cece380f#0` (parked at a native-script address nobody can spend from) |
 | tUSD policy id (test token, native script signed by the issuer) | `f37c8f3c491617dd17a44e33298b469c9f12b8d26c90a1a7a60ed175` |
 | tUSD asset name | `tUSD` (hex `74555344`), 6 decimals |
-| Platform fee address (2 ada per creation tx) | `addr_test1qq634cmxzmfnd9q8zll727ewyf8xr6sw5fzk9eapynjsrhx66czn673hvelsjs2yle6vmkem3gusawvlvlwc7qzlcpps0j943q` |
+| Platform fee address (the demo run paid the earlier flat 2 ada fee; see [Platform fee](#platform-fee-business-model) for the current model) | `addr_test1qq634cmxzmfnd9q8zll727ewyf8xr6sw5fzk9eapynjsrhx66czn673hvelsjs2yle6vmkem3gusawvlvlwc7qzlcpps0j943q` |
 
 The `stream` validator is one multi-purpose script (mint + spend), so the seal policy id and the spending script hash are the same. `linear_vesting` is the **IOG ContractsLibrary** linear vesting contract used as an existing component (`contracts-library-aiken` v0.2.0 on-chain, `@contracts-library/meshjs` off-chain): its hash is checked at runtime to be byte-identical to the library's. Tranches need no deployment: they are plain UTxOs at its address.
 

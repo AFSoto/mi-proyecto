@@ -1,4 +1,4 @@
-import { serializeData, type UTxO } from "@meshsdk/core";
+import { minCoin, output, serializeData, type UTxO } from "@meshsdk/core";
 import { describe, expect, it } from "vitest";
 
 import { scriptsFromBlueprint, type Blueprint } from "./blueprint.js";
@@ -9,7 +9,18 @@ import {
   vestingDatumToData,
   type VestingDatum,
 } from "./datum.js";
-import { assertPlatformFee, MAX_FEE_LOVELACE, parsePlatformFee, platformFeeParts } from "./fee.js";
+import {
+  assertPlatformFee,
+  computePlatformFee,
+  DEFAULT_COINS_PER_UTXO_SIZE,
+  DEFAULT_FEE_BPS,
+  describePlatformFee,
+  MAX_FIXED_FEE_LOVELACE,
+  parsePlatformFee,
+  platformFeeParts,
+  scheduleTotals,
+  type PlatformFee,
+} from "./fee.js";
 import { amountsAt, owedOnCancelEarly, vestedQuantity } from "./math.js";
 import { sealName, sealNames } from "./seal.js";
 import { asStream, asTranche, assertClaimBatch, MAX_CLAIMS_PER_TX, viewAt } from "./streamflow.js";
@@ -174,19 +185,144 @@ describe("batch limits", () => {
 });
 
 describe("platform fee (off-chain only)", () => {
+  const fee = (bps: number, fixedLovelace: bigint): PlatformFee => ({ address: BASE_ADDR, bps, fixedLovelace });
+  const TUSD = POLICY_X + "74555344";
+  // min-UTxO of the fee output with the default coinsPerUtxoSize (4310).
+  const minAda = (value: Record<string, bigint>) =>
+    minCoin(output({ address: BASE_ADDR, value: { ...value, lovelace: 100_000_000_000n } }), { coinsPerUtxoSize: DEFAULT_COINS_PER_UTXO_SIZE });
+
   it("is disabled when no address is configured", () => {
-    expect(parsePlatformFee("", "5000000", 0)).toBeNull();
+    expect(parsePlatformFee("", "25", "5000000", 0)).toBeNull();
+    expect(parsePlatformFee(undefined, undefined, undefined, 0)).toBeNull();
+    expect(computePlatformFee(null, { lovelace: 100_000_000n })).toBeNull();
     expect(platformFeeParts(null)).toEqual([]);
   });
-  it("parses and validates", () => {
-    expect(parsePlatformFee(BASE_ADDR, "2500000", 0)).toEqual({ address: BASE_ADDR, lovelace: 2_500_000n });
-    expect(parsePlatformFee(BASE_ADDR, "", 0)?.lovelace).toBe(1_000_000n);
-    expect(() => parsePlatformFee(BASE_ADDR, "abc", 0)).toThrow();
-    expect(() => parsePlatformFee(BASE_ADDR, "500000", 0)).toThrow(/at least/);
-    expect(parsePlatformFee(BASE_ADDR, MAX_FEE_LOVELACE.toString(), 0)?.lovelace).toBe(100_000_000n);
-    expect(() => parsePlatformFee(BASE_ADDR, "100000001", 0)).toThrow(/at most/);
-    expect(() => assertPlatformFee({ address: BASE_ADDR, lovelace: 2_000_000n }, 1)).toThrow(/network/);
-    expect(platformFeeParts({ address: BASE_ADDR, lovelace: 2_000_000n })).toHaveLength(1);
+
+  it("parses with defaults (25 bps, 0 lovelace) and validates strictly", () => {
+    expect(parsePlatformFee(BASE_ADDR, "", "", 0)).toEqual({ address: BASE_ADDR, bps: DEFAULT_FEE_BPS, fixedLovelace: 0n });
+    expect(DEFAULT_FEE_BPS).toBe(25);
+    expect(parsePlatformFee(BASE_ADDR, " 100 ", "5000000", 0)).toEqual({ address: BASE_ADDR, bps: 100, fixedLovelace: 5_000_000n });
+    expect(parsePlatformFee(BASE_ADDR, "0", "0", 0)).toEqual({ address: BASE_ADDR, bps: 0, fixedLovelace: 0n });
+    // bounds
+    expect(() => parsePlatformFee(BASE_ADDR, "101", "", 0)).toThrow(/PLATFORM_FEE_BPS/);
+    expect(() => parsePlatformFee(BASE_ADDR, "99999999999999999999", "", 0)).toThrow(/PLATFORM_FEE_BPS/);
+    expect(() => parsePlatformFee(BASE_ADDR, "", (MAX_FIXED_FEE_LOVELACE + 1n).toString(), 0)).toThrow(/PLATFORM_FEE_LOVELACE/);
+    // not digits only
+    for (const bad of ["-1", "abc", "2.5", "1e2", "0x10", "+5", "1 0", "25%"]) {
+      expect(() => parsePlatformFee(BASE_ADDR, bad, "", 0), bad).toThrow(/PLATFORM_FEE_BPS/);
+      expect(() => parsePlatformFee(BASE_ADDR, "", bad, 0), bad).toThrow(/PLATFORM_FEE_LOVELACE/);
+    }
+    // direct config objects are checked too
+    expect(() => assertPlatformFee(fee(25, 0n), 1)).toThrow(/network/);
+    expect(() => assertPlatformFee(fee(101, 0n), 0)).toThrow(/PLATFORM_FEE_BPS/);
+    expect(() => assertPlatformFee(fee(2.5, 0n), 0)).toThrow(/PLATFORM_FEE_BPS/);
+    expect(() => assertPlatformFee(fee(-1, 0n), 0)).toThrow(/PLATFORM_FEE_BPS/);
+    expect(() => assertPlatformFee(fee(25, -1n), 0)).toThrow(/PLATFORM_FEE_LOVELACE/);
+    expect(() => assertPlatformFee(fee(25, 5_000_001n), 0)).toThrow(/PLATFORM_FEE_LOVELACE/);
+    expect(() => assertPlatformFee({ address: "addr_test1xyz", bps: 25, fixedLovelace: 0n }, 0)).toThrow();
+    // a script address would lock the fee forever (no datum): refused
+    const script = "addr_test1wr6fqv4szjf6xtarrrezklz0j9a4djcq4hxau4m2v2l23cgnlxyyg";
+    expect(() => assertPlatformFee({ address: script, bps: 25, fixedLovelace: 0n }, 0)).toThrow(/key \(wallet\) address/);
+  });
+
+  it("no output when bps and fixed are both 0, or every percent rounds to 0 and fixed is 0", () => {
+    expect(computePlatformFee(fee(0, 0n), { lovelace: 1_000_000_000n, [TUSD]: 5n })).toBeNull();
+    expect(computePlatformFee(fee(25, 0n), { lovelace: 399n })).toBeNull();
+    expect(computePlatformFee(fee(25, 0n), {})).toBeNull();
+    expect(platformFeeParts(computePlatformFee(fee(0, 0n), { lovelace: 1n }))).toEqual([]);
+  });
+
+  it("bps 0: only the fixed part (raised to min-UTxO)", () => {
+    const b = computePlatformFee(fee(0, 2_000_000n), { lovelace: 100_000_000n, [TUSD]: 3_000_000_000n })!;
+    expect(b.percent).toEqual({});
+    expect(b.outputValue).toEqual({ lovelace: 2_000_000n });
+    expect(b.minAdaTopUp).toBe(0n);
+    const small = computePlatformFee(fee(0, 1n), { lovelace: 100_000_000n })!;
+    expect(small.minUtxo).toBe(minAda({}));
+    expect(small.outputValue.lovelace).toBe(small.minUtxo);
+    expect(small.minAdaTopUp).toBe(small.minUtxo - 1n);
+  });
+
+  it("fixed 0: only the percentage", () => {
+    const b = computePlatformFee(fee(25, 0n), { lovelace: 1_000_000_000n })!;
+    expect(b.percent).toEqual({ lovelace: 2_500_000n });
+    expect(b.outputValue).toEqual({ lovelace: 2_500_000n });
+    expect(b.totalCharged).toEqual(b.outputValue);
+    expect(b.minAdaTopUp).toBe(0n);
+  });
+
+  it("rounds the percentage down (BigInt floor)", () => {
+    const pct = (total: bigint, bps = 25) => computePlatformFee(fee(bps, 0n), { [TUSD]: total })?.percent[TUSD];
+    expect(pct(1n)).toBeUndefined(); // 0.0025 -> 0, asset left out
+    expect(pct(1n, 100)).toBeUndefined(); // 0.01 -> 0
+    expect(pct(399n)).toBeUndefined(); // 0.9975 -> 0
+    expect(pct(400n)).toBe(1n);
+    expect(pct(799n)).toBe(1n);
+    expect(pct(10_000n)).toBe(25n);
+    expect(pct(10_000n, 1)).toBe(1n);
+    expect(pct(10_000n, 100)).toBe(100n);
+  });
+
+  it("ADA stream: the percent adds to the fixed lovelace of the output", () => {
+    const b = computePlatformFee(fee(25, 1_000_000n), { lovelace: 100_000_000n })!;
+    expect(b.percent).toEqual({ lovelace: 250_000n });
+    expect(b.outputValue).toEqual({ lovelace: 1_250_000n });
+    expect(b.minAdaTopUp).toBe(0n);
+    const parts = platformFeeParts(b);
+    expect(parts).toHaveLength(1);
+  });
+
+  it("tUSD stream: the output carries tUSD and a larger min-ada, topped up visibly", () => {
+    const b = computePlatformFee(fee(25, 0n), { [TUSD]: 1_000_000_000n })!;
+    expect(b.percent).toEqual({ [TUSD]: 2_500_000n });
+    expect(b.minUtxo).toBe(minAda({ [TUSD]: 2_500_000n }));
+    expect(b.minUtxo).toBeGreaterThan(minAda({}));
+    expect(b.outputValue).toEqual({ lovelace: b.minUtxo, [TUSD]: 2_500_000n });
+    expect(b.minAdaTopUp).toBe(b.minUtxo);
+    // a fixed part below min-UTxO is topped up only by the difference
+    const f = computePlatformFee(fee(25, 500_000n), { [TUSD]: 1_000_000_000n })!;
+    expect(f.outputValue.lovelace).toBe(f.minUtxo);
+    expect(f.minAdaTopUp).toBe(f.minUtxo - 500_000n);
+    // above min-UTxO: no top-up
+    const g = computePlatformFee(fee(25, 5_000_000n), { [TUSD]: 1_000_000_000n })!;
+    expect(g.outputValue.lovelace).toBe(5_000_000n);
+    expect(g.minAdaTopUp).toBe(0n);
+    // with real params, the result follows coinsPerUtxoSize
+    const h = computePlatformFee(fee(25, 0n), { [TUSD]: 1_000_000_000n }, { coinsPerUtxoSize: 8620 })!;
+    expect(h.minUtxo).toBe(b.minUtxo * 2n);
+  });
+
+  it("several streams / tranches are summed into ONE output", () => {
+    const ada = (total: bigint) => ({ vesting: [{ policyId: "", assetName: "", total }] });
+    const tusd = (total: bigint) => ({ vesting: [{ policyId: POLICY_X.toUpperCase(), assetName: "74555344", total }] });
+    const totals = scheduleTotals([ada(60_000_000n), tusd(3_600_000_000n), ada(5_000_000n), tusd(399n)]);
+    expect(totals).toEqual({ lovelace: 65_000_000n, [TUSD]: 3_600_000_399n });
+    const b = computePlatformFee(fee(25, 1_000_000n), totals)!;
+    // summed BEFORE rounding: floor(3_600_000_399 * 25 / 10_000) = 9_000_000
+    expect(b.percent).toEqual({ lovelace: 162_500n, [TUSD]: 9_000_000n });
+    expect(b.outputValue[TUSD]).toBe(9_000_000n);
+    expect(b.outputValue.lovelace).toBe(1_162_500n > b.minUtxo ? 1_162_500n : b.minUtxo);
+    // tranches: 10 + 20 ada at 25 bps + 0 fixed -> 75_000 lovelace, raised to min-UTxO
+    const t = computePlatformFee(fee(25, 0n), scheduleTotals([ada(10_000_000n), ada(20_000_000n)]))!;
+    expect(t.percent).toEqual({ lovelace: 75_000n });
+    expect(t.outputValue.lovelace).toBe(t.minUtxo);
+    expect(t.minAdaTopUp).toBe(t.minUtxo - 75_000n);
+    // a Map works too
+    expect(computePlatformFee(fee(25, 1_000_000n), new Map(Object.entries(totals)))).toEqual(b);
+  });
+
+  it("huge amounts stay exact (BigInt)", () => {
+    const big = 2n ** 63n;
+    const b = computePlatformFee(fee(100, 0n), { [TUSD]: big, lovelace: big })!;
+    expect(b.percent[TUSD]).toBe(big / 100n);
+    expect(b.percent.lovelace).toBe(92_233_720_368_547_758n);
+    expect(b.outputValue.lovelace).toBe(big / 100n);
+    expect(() => computePlatformFee(fee(25, 0n), { lovelace: -1n })).toThrow();
+  });
+
+  it("describes the breakdown in one line", () => {
+    expect(describePlatformFee(null)).toBe("none");
+    expect(describePlatformFee(computePlatformFee(fee(25, 1_000_000n), { lovelace: 100_000_000n }))).toMatch(/25 bps .*fixed 1000000 lovelace/);
   });
 });
 
@@ -273,6 +409,14 @@ describe("configuration hardening", () => {
     const absent = loadEnv({ process: {}, root: {}, local: { MNEMONIC: "a b c" } }, { mnemonicKey: "WORKER_MNEMONIC" });
     expect(absent.ok && absent.missing).toContain("WORKER_MNEMONIC");
     expect(loadEnv({ process: {}, root: {}, local }, { mnemonicKey: "x; rm" }).ok).toBe(false);
+  });
+  it("reads PLATFORM_FEE_ADDRESS / _BPS / _LOVELACE", () => {
+    const r = loadEnv({ process: {}, root: {}, local: { PLATFORM_FEE_ADDRESS: BASE_ADDR, PLATFORM_FEE_BPS: "40", PLATFORM_FEE_LOVELACE: "1000000" } });
+    expect(r.ok && r.env.fee).toEqual({ address: BASE_ADDR, bps: 40, fixedLovelace: 1_000_000n });
+    const d = loadEnv({ process: {}, root: {}, local: { PLATFORM_FEE_ADDRESS: BASE_ADDR } });
+    expect(d.ok && d.env.fee).toEqual({ address: BASE_ADDR, bps: 25, fixedLovelace: 0n });
+    expect(loadEnv({ process: {}, root: {}, local: { PLATFORM_FEE_ADDRESS: "" } }).ok && true).toBe(true);
+    expect(loadEnv({ process: {}, root: {}, local: { PLATFORM_FEE_ADDRESS: BASE_ADDR, PLATFORM_FEE_BPS: "101" } }).ok).toBe(false);
   });
   it("a local devnet (INDEXER_URL) wins over Blockfrost and preprod settings", () => {
     const r = loadEnv({

@@ -63,7 +63,7 @@ function contractFor(owner: string, utxos: UTxO[], fee = true): StreamflowContra
     wallet: { changeAddress: owner, utxos },
     params: DEFAULT_PROTOCOL_PARAMETERS,
     costModels,
-    fee: fee ? { address: platform, lovelace: 2_000_000n } : null,
+    fee: fee ? { address: platform, bps: 25, fixedLovelace: 1_000_000n } : null,
   });
 }
 
@@ -91,13 +91,12 @@ async function created(vesting: Parameters<typeof schedule>[0]): Promise<StreamU
 describe.runIf(bundled)("transaction construction (local script evaluation)", () => {
   it("creates ADA + tUSD streams with seals, inline datums and the fee", async () => {
     const c = contractFor(company, funds(company, "a", [{ unit: tusdUnit, quantity: "5000000000" }]));
-    const { built, sealNames, seed } = await c.createStreams(
-      [
-        schedule([{ policyId: "", assetName: "", total: 100_000_000n }]),
-        schedule([{ policyId: tusdUnit.slice(0, 56), assetName: tusdUnit.slice(56), total: 3_000_000_000n }]),
-      ],
-      { now: T0 },
-    );
+    const inputs = [
+      schedule([{ policyId: "", assetName: "", total: 100_000_000n }]),
+      schedule([{ policyId: tusdUnit.slice(0, 56), assetName: tusdUnit.slice(56), total: 3_000_000_000n }]),
+    ];
+    const preview = await c.previewCreateFee(inputs);
+    const { built, sealNames, seed, platformFee } = await c.createStreams(inputs, { now: T0 });
     expect(built.inputs.some((i) => i.txHash === seed.txHash && i.outputIndex === seed.outputIndex)).toBe(true);
     expect(built.prototype.body.mint).toBeDefined();
     const s0 = built.outputs.find((o) => o.label === "stream:0")!;
@@ -108,10 +107,35 @@ describe.runIf(bundled)("transaction construction (local script evaluation)", ()
     expect(s1.value[tusdUnit]).toBe(3_000_000_000n);
     expect(s1.value[c.sealPolicy + sealNames[1]]).toBe(1n);
     expect(parseVestingDatum(toMeshUtxo(s0).output.plutusData)?.endTime).toBe(T0 + 10 * HOUR);
-    const fee = built.outputs.find((o) => o.label === "platformFee")!;
-    expect(fee.address).toBe(platform);
-    expect(fee.value.lovelace).toBe(2_000_000n);
+    // ONE fee output: 25 bps of each summed total + 1 ada fixed, min-UTxO respected.
+    const fees = built.outputs.filter((o) => o.label === "platformFee");
+    expect(fees).toHaveLength(1);
+    expect(fees[0]!.address).toBe(platform);
+    expect(platformFee).toEqual(preview);
+    expect(platformFee!.percent).toEqual({ lovelace: 250_000n, [tusdUnit]: 7_500_000n });
+    const lovelace = 1_250_000n > platformFee!.minUtxo ? 1_250_000n : platformFee!.minUtxo;
+    expect(platformFee!.outputValue).toEqual({ lovelace, [tusdUnit]: 7_500_000n });
+    expect(fees[0]!.value).toEqual(platformFee!.outputValue);
+    expect(platformFee!.minAdaTopUp).toBe(lovelace - 1_250_000n);
     expect(built.redeemers.length).toBe(1); // one CreateStreams mint
+  });
+
+  it("fee: needs the tUSD percent in the wallet too; no fee config = no fee output", async () => {
+    const tusd = { policyId: tusdUnit.slice(0, 56), assetName: tusdUnit.slice(56) };
+    // Exactly the stream total, nothing left for the 25 bps in tUSD.
+    const exact = contractFor(company, funds(company, "a", [{ unit: tusdUnit, quantity: "1000000000" }]));
+    await expect(exact.createStreams([schedule([{ ...tusd, total: 1_000_000_000n }])], { now: T0 })).rejects.toThrow(
+      new RegExp(`${tusdUnit}: need 1002500000`),
+    );
+    const free = contractFor(company, funds(company, "a", [{ unit: tusdUnit, quantity: "1000000000" }]), false);
+    const r = await free.createStreams([schedule([{ ...tusd, total: 1_000_000_000n }])], { now: T0 });
+    expect(r.platformFee).toBeNull();
+    expect(r.built.outputs.some((o) => o.label === "platformFee")).toBe(false);
+    expect(await free.previewCreateFee([schedule([{ ...tusd, total: 1n }])])).toBeNull();
+    // Tranches: same rule, the SDK refuses before building when the fee does not fit.
+    await expect(exact.createTranches([schedule([{ ...tusd, total: 1_000_000_000n }])])).rejects.toThrow(
+      new RegExp(`${tusdUnit}: need 1002500000`),
+    );
   });
 
   it("refuses before building: bad schedule, too many streams, missing funds", async () => {
@@ -209,14 +233,19 @@ describe.runIf(bundled)("transaction construction (local script evaluation)", ()
   it("tranches: several linear_vesting UTxOs + fee in one tx, then claim", async () => {
     const c = contractFor(company, funds(company, "e"));
     const D = T0 + 6 * HOUR;
-    const { built } = await c.createTranches([
+    const { built, platformFee } = await c.createTranches([
       { ...schedule([{ policyId: "", assetName: "", total: 10_000_000n }]), ...StreamflowContract.cliff(D) },
       { ...schedule([{ policyId: "", assetName: "", total: 20_000_000n }]), startTime: T0, endTime: T0 + 12 * HOUR },
     ]);
     const tranches = built.outputs.filter((o) => o.address === c.vestingAddress).map((o) => asTranche(toMeshUtxo(o))!);
     expect(tranches).toHaveLength(2);
     expect(tranches[0]!.datum.startTime).toBe(D - 1000);
-    expect(built.outputs.some((o) => o.label === "platformFee")).toBe(true);
+    // One fee output over BOTH tranches: floor(30 ada * 25 / 10_000) + 1 ada fixed.
+    const fees = built.outputs.filter((o) => o.label === "platformFee");
+    expect(fees).toHaveLength(1);
+    expect(platformFee!.percent).toEqual({ lovelace: 75_000n });
+    expect(platformFee!.minAdaTopUp).toBe(0n);
+    expect(fees[0]!.value).toEqual({ lovelace: 1_075_000n });
     const w = contractFor(worker, funds(worker, "f"));
     const claimed = await w.claimTranches(tranches, { now: D + HOUR });
     expect(claimed.redeemers.length).toBe(2);

@@ -3,10 +3,12 @@ import { alwaysFailAddress, mintTusdParts, tusdPolicy } from "./tusd.js";
 import { createContractFromEnv, loadEnv, topupOnDevnet, type OffchainEnv } from "./node.js";
 import { StreamflowContract } from "./streamflow.js";
 import { assertTusdRecipients, parseMinutes, parsePositiveInt, parseUnit } from "./cliArgs.js";
-import type { PlatformFee } from "./fee.js";
+import { describePlatformFee, type PlatformFee } from "./fee.js";
 
 const feeLine = (fee: PlatformFee | null) =>
-  fee ? `${fee.lovelace} lovelace (${Number(fee.lovelace) / 1e6} ada) to ${fee.address}` : "disabled";
+  fee
+    ? `${fee.bps} bps (${fee.bps / 100} %) of every created total + ${fee.fixedLovelace} lovelace fixed, to ${fee.address}`
+    : "disabled";
 
 // Command line for the protocol (`just -f off-chain/Justfile <recipe>`).
 //
@@ -121,12 +123,12 @@ async function main(): Promise<void> {
       const minutes = parseMinutes(minutesArg);
       const now = Date.now();
       const end = now + minutes * 60_000;
-      const { built, sealNames } = await contract.createStreams([
+      const { built, sealNames, platformFee } = await contract.createStreams([
         { beneficiary, vesting: [{ ...asset, total: amount }], startTime: now, endTime: end, recoveryTime: end + 7 * 24 * 3600_000 },
       ]);
       // Shown BEFORE signing.
       console.log(`stream: ${amount} of ${unitArg} to ${beneficiary} over ${minutes} min`);
-      console.log(`platform fee: ${feeLine(contract.fee)}`);
+      console.log(`platform fee: ${describePlatformFee(platformFee)}`);
       console.log(`network fee: ${built.fee} lovelace`);
       await submit(built);
       console.log(`seal: ${sealNames[0]}`);

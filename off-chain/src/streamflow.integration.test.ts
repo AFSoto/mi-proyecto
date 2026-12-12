@@ -138,7 +138,7 @@ async function balance(address: string, unit: string): Promise<bigint> {
       provider,
       network,
       wallet: w,
-      fee: fee ? { address: platform, lovelace: 2_000_000n } : null,
+      fee: fee ? { address: platform, bps: 25, fixedLovelace: 1_000_000n } : null,
       streamReference: ref,
     });
   const stream = async (seal: string): Promise<StreamUtxo> => {
@@ -177,8 +177,9 @@ async function balance(address: string, unit: string): Promise<bigint> {
   it("creates ADA and tUSD streams with seals and the platform fee (one tx)", async () => {
     t0 = await chainNow();
     const feeBefore = await balance(platform, "lovelace");
+    const feeTusdBefore = await balance(platform, tusdUnit);
     const tusd = { policyId: tusdUnit.slice(0, 56), assetName: tusdUnit.slice(56) };
-    const { built, sealNames, seed, datums: ds } = await companyC.createStreams([
+    const { built, sealNames, seed, datums: ds, platformFee } = await companyC.createStreams([
       // ada: 60 s stream, claimed partially then fully
       { beneficiary: worker.address, vesting: [{ policyId: "", assetName: "", total: 60_000_000n }], startTime: t0, endTime: t0 + 60_000, recoveryTime: t0 + 3_600_000 },
       // tUSD: 1 h stream, cancelled early
@@ -194,7 +195,14 @@ async function balance(address: string, unit: string): Promise<bigint> {
     const listed = await companyC.listStreams({ locker: paymentCredentialOf(company.address) });
     expect(listed.map((s) => s.sealName).sort()).toEqual([...sealNames].sort());
     expect(quantityOf((await stream(seals.tusd)).utxo.output.amount, tusdUnit)).toBe(3_600_000_000n);
-    expect((await balance(platform, "lovelace")) - feeBefore).toBe(2_000_000n);
+    // ONE fee output, 25 bps of the summed totals + 1 ada fixed:
+    // ada 65 -> 162_500 lovelace; tUSD 3_600 -> 9_000_000 units.
+    expect(platformFee!.percent).toEqual({ lovelace: 162_500n, [tusdUnit]: 9_000_000n });
+    const lovelace = 1_162_500n > platformFee!.minUtxo ? 1_162_500n : platformFee!.minUtxo;
+    expect(platformFee!.outputValue).toEqual({ lovelace, [tusdUnit]: 9_000_000n });
+    expect(platformFee!.minAdaTopUp).toBe(lovelace - 1_162_500n);
+    expect((await balance(platform, "lovelace")) - feeBefore).toBe(lovelace);
+    expect((await balance(platform, tusdUnit)) - feeTusdBefore).toBe(9_000_000n);
   }, 180_000);
 
   it("ignores a fake stream without a seal at the stream address", async () => {
@@ -240,14 +248,16 @@ async function balance(address: string, unit: string): Promise<bigint> {
   it("tranches: creates a cliff and a linear tranche in one tx (with fee)", async () => {
     const now = await chainNow();
     const feeBefore = await balance(platform, "lovelace");
-    const { built } = await companyC.createTranches([
+    const { built, platformFee } = await companyC.createTranches([
       { beneficiary: worker.address, vesting: [{ policyId: "", assetName: "", total: 10_000_000n }], ...StreamflowContract.cliff(now + 15_000), recoveryTime: now + 3_600_000 },
       { beneficiary: worker.address, vesting: [{ policyId: "", assetName: "", total: 20_000_000n }], startTime: now, endTime: now + 90_000, recoveryTime: now + 3_600_000 },
     ]);
     await send(built);
     const mine = await workerC.listTranches({ beneficiary: paymentCredentialOf(worker.address) });
     expect(mine).toHaveLength(2);
-    expect((await balance(platform, "lovelace")) - feeBefore).toBe(2_000_000n);
+    // floor(30 ada * 25 / 10_000) = 75_000 + 1 ada fixed, above min-UTxO.
+    expect(platformFee!.outputValue).toEqual({ lovelace: 1_075_000n });
+    expect((await balance(platform, "lovelace")) - feeBefore).toBe(1_075_000n);
   }, 120_000);
 
   it("node rejects a claim without the worker's signature", async () => {

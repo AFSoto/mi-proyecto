@@ -1,6 +1,6 @@
 import { useRef, type CSSProperties, type ReactNode } from "react";
 
-import { DEMO_TXS, EXPLORER_ADDRESS, EXPLORER_TOKEN_POLICY, EXPLORER_TX, PREPROD_DEPLOYMENT, REPO_URL } from "../deployment";
+import { DEMO_TXS, EXPLORER_ADDRESS, EXPLORER_TOKEN_POLICY, EXPLORER_TX, PLATFORM_FEE_DEFAULTS, PREPROD_DEPLOYMENT, REPO_URL } from "../deployment";
 import { APP_HASH } from "../route";
 import { useRevealOnScroll } from "../motion";
 import { CancelSplit } from "./CancelSplit";
@@ -12,7 +12,9 @@ import { Brand } from "./Logo";
 // real preprod deployment and its demo run (src/deployment.ts, README
 // "Preprod deployment"): no invented users, volumes or partners.
 
-const PLATFORM_FEE_ADA = Number(PREPROD_DEPLOYMENT.platformFeeLovelace) / 1_000_000;
+/** Current fee model ("0.25%"); the demo run below predates it and paid a flat fee. */
+const PLATFORM_FEE_PCT = `${PLATFORM_FEE_DEFAULTS.bps / 100}%`;
+const DEMO_FEE_ADA = Number(PREPROD_DEPLOYMENT.demoPlatformFeeLovelace) / 1_000_000;
 
 /** Stagger index for reveal-on-scroll delays (CSS var --i). */
 const st = (i: number) => ({ "--i": i }) as CSSProperties;
@@ -263,8 +265,8 @@ export function Landing() {
                 </div>
                 <h3>Create the stream</h3>
                 <p>
-                  Choose the beneficiary, amount, asset and dates. You see the full summary, the {PLATFORM_FEE_ADA} ada platform fee and the
-                  network fee before signing.
+                  Choose the beneficiary, amount, asset and dates. Before signing you see the full summary: the platform fee (
+                  {PLATFORM_FEE_PCT} of the locked amount; the ledger&apos;s min-ADA for the fee output, ~1 ADA, applies) and the network fee.
                 </p>
               </li>
               <li className="lift" data-reveal="" style={st(2)}>
@@ -376,7 +378,10 @@ export function Landing() {
                 </div>
                 <div>
                   <dt>Platform fee</dt>
-                  <dd>{PLATFORM_FEE_ADA} ada per creation transaction</dd>
+                  <dd>
+                    {PLATFORM_FEE_PCT} of the locked amount, shown before you sign; the ledger&apos;s min-ADA for the fee output (~1 ADA)
+                    applies. <span className="muted">(The demo run below used the earlier flat {DEMO_FEE_ADA} ada fee.)</span>
+                  </dd>
                 </div>
               </dl>
 

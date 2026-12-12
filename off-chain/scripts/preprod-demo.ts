@@ -28,6 +28,7 @@ import { output, type MeshWallet, type UTxO } from "@meshsdk/core";
 
 import { unitOf } from "../src/datum.js";
 import { quantityOf } from "../src/math.js";
+import { describePlatformFee } from "../src/fee.js";
 import { createContractFromEnv, loadEnv, OFFCHAIN_DIR, type ChainProvider, type OffchainEnv } from "../src/node.js";
 import { type StreamflowContract, type StreamUtxo } from "../src/streamflow.js";
 import { mintTusdParts, TUSD_NAME_HEX, tusdPolicy } from "../src/tusd.js";
@@ -102,7 +103,7 @@ type State = {
   tusdUnit?: string;
   companyAddress?: string;
   workerAddress?: string;
-  platformFee?: { address: string; lovelace: string };
+  platformFee?: { address: string; bps?: number; lovelace: string };
   stream?: {
     sealName: string;
     sealUnit: string;
@@ -235,11 +236,11 @@ async function main(): Promise<void> {
     linearVestingAddress: company.contract.vestingAddress,
     companyAddress: company.address,
     workerAddress: worker.address,
-    platformFee: { address: fee.address, lovelace: fee.lovelace.toString() },
+    platformFee: { address: fee.address, bps: fee.bps, lovelace: fee.fixedLovelace.toString() },
   });
   save();
   say("network:", company.env.network, "| company:", company.address, "| worker:", worker.address);
-  say("platform fee:", `${fee.lovelace} lovelace to ${fee.address}`);
+  say("platform fee:", `${fee.bps} bps + ${fee.fixedLovelace} lovelace to ${fee.address}`);
   const tipSkew = Date.now() - (await chainTipMs(p));
   say(`local clock - chain tip: ${Math.round(tipSkew / 1000)} s (blocks every ~20 s on preprod)`);
 
@@ -304,7 +305,7 @@ async function main(): Promise<void> {
     // Start at the chain tip (never in the future of the ledger's clock).
     const start = Math.min(Date.now(), await chainTipMs(p));
     const end = start + STREAM_MINUTES * 60_000;
-    const { built, sealNames } = await company.contract.createStreams([
+    const { built, sealNames, platformFee } = await company.contract.createStreams([
       {
         beneficiary: worker.address,
         vesting: [{ policyId: policy.policyId, assetName: TUSD_NAME_HEX, total: STREAM_TUSD }],
@@ -313,7 +314,7 @@ async function main(): Promise<void> {
         recoveryTime: end + RECOVERY_GRACE_MS,
       },
     ]);
-    say(`  ${Number(STREAM_TUSD) / 1e6} tUSD over ${STREAM_MINUTES} min; platform fee ${fee.lovelace} lovelace`);
+    say(`  ${Number(STREAM_TUSD) / 1e6} tUSD over ${STREAM_MINUTES} min; platform fee: ${describePlatformFee(platformFee)}`);
     const { txHash } = await send(p, built, "create-stream", company.address);
     state.stream = {
       sealName: sealNames[0]!,
@@ -327,7 +328,7 @@ async function main(): Promise<void> {
       "create-stream",
       txHash,
       `company locked ${Number(STREAM_TUSD) / 1e6} tUSD for the worker over ${STREAM_MINUTES} min (seal minted, reference script, ` +
-        `${Number(fee.lovelace) / 1e6} ada platform fee)`,
+        `platform fee ${describePlatformFee(platformFee)})`,
     );
   } else {
     say(`  existing stream, seal ${state.stream.sealName}`);
@@ -406,6 +407,11 @@ async function main(): Promise<void> {
   const createOut = await p.fetchUTxOs(createTx);
   const feeOut = createOut.find((u) => u.output.address === fee.address);
   const feeLovelace = feeOut ? quantityOf(feeOut.output.amount, "lovelace") : 0n;
+  // Expected with the CURRENT fee configuration (the historical run used a
+  // fixed 2 ada fee, before the percentage existed).
+  const expectedFee = await company.contract.previewCreateFee([
+    { vesting: [{ policyId: state.tusdPolicyId!, assetName: TUSD_NAME_HEX, total: BigInt(st.totalTusdUnits) }] },
+  ]);
   let sealSupply = "unknown";
   try {
     sealSupply = String((await p.get(`assets/${st.sealUnit}`))?.quantity ?? "unknown");
@@ -422,7 +428,7 @@ async function main(): Promise<void> {
   const returned = BigInt(state.cancelEarly?.returnedToCompanyUnits ?? "0");
   state.verified = {
     platformFeeOutputLovelace: feeLovelace.toString(),
-    platformFeeOk: feeLovelace === fee.lovelace,
+    platformFeeOk: feeLovelace === (expectedFee?.outputValue.lovelace ?? 0n),
     sealSupplyAfterCancel: sealSupply,
     sealBurned: sealSupply === "0" && leftAtScript === 0,
     referenceScriptHash: refUtxo?.output.scriptHash ?? null,

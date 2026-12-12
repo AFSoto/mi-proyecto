@@ -47,7 +47,14 @@ import {
   type VestedAsset,
   type VestingDatum,
 } from "./datum.js";
-import { assertPlatformFee, platformFeeParts, type PlatformFee } from "./fee.js";
+import {
+  assertPlatformFee,
+  computePlatformFee,
+  platformFeeParts,
+  scheduleTotals,
+  type PlatformFee,
+  type PlatformFeeBreakdown,
+} from "./fee.js";
 import { amountsAt, owedOnCancelEarly, progressAt, quantityOf, type AssetAmounts } from "./math.js";
 import { sealNames } from "./seal.js";
 import { ALWAYS_FAIL_SCRIPT, alwaysFailAddress } from "./tusd.js";
@@ -153,7 +160,21 @@ export type ActionOptions = {
   unsafeSkipAuth?: boolean;
 };
 
-export type CreateResult = { built: BuiltTx; sealNames: string[]; datums: VestingDatum[]; seed: OutRef };
+export type CreateResult = {
+  built: BuiltTx;
+  sealNames: string[];
+  datums: VestingDatum[];
+  seed: OutRef;
+  /** The platform fee output of this transaction, itemised; null = none. */
+  platformFee: PlatformFeeBreakdown | null;
+};
+
+export type CreateTranchesResult = {
+  built: BuiltTx;
+  datums: VestingDatum[];
+  /** The platform fee output of this transaction, itemised; null = none. */
+  platformFee: PlatformFeeBreakdown | null;
+};
 
 /** Credential of an address' payment part. */
 export function paymentCredentialOf(address: string): Credential {
@@ -353,6 +374,17 @@ export class StreamflowContract {
     return (await this.builder.chain()).params;
   }
 
+  /**
+   * The platform fee that creating `inputs` (streams or tranches, ONE
+   * transaction) would add, with the chain's protocol parameters. Same value
+   * `createStreams` / `createTranches` put in the transaction; call it to
+   * show the fee before building. Null = no fee output.
+   */
+  async previewCreateFee(inputs: readonly Pick<ScheduleInput, "vesting">[]): Promise<PlatformFeeBreakdown | null> {
+    if (!this.fee) return null;
+    return computePlatformFee(this.fee, scheduleTotals(inputs), await this.params());
+  }
+
   /** Min-ada of an output (computed with a generous lovelace placeholder). */
   async minLovelace(p: Omit<OutputParams, "value"> & { value: Record<string, bigint> }): Promise<bigint> {
     const params = await this.params();
@@ -414,7 +446,8 @@ export class StreamflowContract {
    * Create 1..15 streams in one transaction (spec "Create streams"): spends a
    * wallet UTxO as `seed`, mints seal i = seal_name(seed, i) with
    * `CreateStreams { seed }`, and locks stream i with its seal, the inline
-   * `VestingDatum` and the FULL amounts (+ min-ada). Adds the platform fee.
+   * `VestingDatum` and the FULL amounts (+ min-ada). Adds ONE platform fee output
+   * (percentage of the summed totals + fixed part; see `previewCreateFee`).
    * Everything is validated before building.
    */
   async createStreams(inputs: readonly ScheduleInput[], opts?: ActionOptions): Promise<CreateResult> {
@@ -450,7 +483,8 @@ export class StreamflowContract {
       for (const [unit, q] of Object.entries(value)) if (!unit.startsWith(this.sealPolicy)) add(unit, q);
       outputs.push(output({ address: this.streamAddress, value, datum: datumField, label: `stream:${i}` }));
     }
-    if (this.fee) add("lovelace", this.fee.lovelace);
+    const platformFee = await this.previewCreateFee(datums);
+    if (platformFee) for (const [unit, q] of Object.entries(platformFee.totalCharged)) add(unit, q);
     this.assertFunds(payer.utxos, need);
 
     const parts: PartEntry[] = [
@@ -463,10 +497,10 @@ export class StreamflowContract {
         label: "seals",
       }),
       outputs,
-      platformFeeParts(this.fee),
+      platformFeeParts(platformFee),
     ];
     const built = await this.builderFor(opts).build(parts, { payer: this.wallet });
-    return { built, sealNames: names, datums, seed };
+    return { built, sealNames: names, datums, seed, platformFee };
   }
 
   // --- streams: read ---------------------------------------------------------
@@ -713,13 +747,16 @@ export class StreamflowContract {
    * Create several vesting tranches in ONE transaction: one
    * `linear_vesting` UTxO per tranche, each built with the ContractsLibrary
    * `lockParts` (which also checks the value). The chain does not validate
-   * these locks, so every datum is validated here first. Adds the fee.
+   * these locks, so every datum is validated here first. Adds ONE platform
+   * fee output over the summed totals of all tranches (`previewCreateFee`).
    */
-  async createTranches(inputs: readonly ScheduleInput[]): Promise<{ built: BuiltTx; datums: VestingDatum[] }> {
+  async createTranches(inputs: readonly ScheduleInput[]): Promise<CreateTranchesResult> {
     if (inputs.length === 0) throw new Error("No tranches to create");
     if (inputs.length > MAX_TRANCHES_PER_TX) throw new Error(`At most ${MAX_TRANCHES_PER_TX} tranches per transaction`);
     const datums: VestingDatum[] = [];
     const parts: PartEntry[] = [];
+    const need = new Map<string, bigint>();
+    const add = (unit: string, q: bigint) => need.set(unit, (need.get(unit) ?? 0n) + q);
     for (const input of inputs) {
       const datum = await this.toDatum(input, false);
       datums.push(datum);
@@ -731,10 +768,17 @@ export class StreamflowContract {
         datum: { type: "inline", data: vestingDatumToData(datum) },
       });
       parts.push(lockParts({ datum, networkId: this.networkId, minUtxoLovelace: min }));
+      // Same funding rule as createStreams: the full totals, ada raised to min-ada.
+      value.lovelace = (value.lovelace ?? 0n) > min ? value.lovelace! : min;
+      for (const [unit, q] of Object.entries(value)) add(unit, q);
     }
-    parts.push(platformFeeParts(this.fee));
+    const platformFee = await this.previewCreateFee(datums);
+    if (platformFee) for (const [unit, q] of Object.entries(platformFee.totalCharged)) add(unit, q);
+    const payer = await this.builder.readPayer(this.wallet);
+    this.assertFunds(payer.utxos, need);
+    parts.push(platformFeeParts(platformFee));
     const built = await this.builder.build(parts, { payer: this.wallet });
-    return { built, datums };
+    return { built, datums, platformFee };
   }
 
   /** A cliff tranche that unlocks entirely at `date` (spec: start = D - 1000, end = D). */

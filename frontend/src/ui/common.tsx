@@ -52,6 +52,7 @@ export function Review({
   busy,
   onConfirm,
   onCancel,
+  showNetworkFee = true,
 }: {
   title: string;
   built: BuiltTx;
@@ -59,14 +60,18 @@ export function Review({
   busy: boolean;
   onConfirm: () => void;
   onCancel: () => void;
+  /** false when `children` already itemise the network fee (creation summary). */
+  showNetworkFee?: boolean;
 }) {
   return (
     <div className="review">
       <h3>{title}</h3>
       {children}
-      <p>
-        Comisión de red (estimada al construir): <b>{formatUnits(built.fee)} ADA</b>
-      </p>
+      {showNetworkFee && (
+        <p>
+          Comisión de red (estimada al construir): <b>{formatUnits(built.fee)} ADA</b>
+        </p>
+      )}
       <p className="muted small">Revisa los datos. Al firmar, tu billetera te mostrará la transacción; nada se envía sin tu firma.</p>
       <div className="row">
         <button className="primary" disabled={busy} onClick={onConfirm}>

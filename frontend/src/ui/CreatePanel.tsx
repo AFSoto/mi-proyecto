@@ -1,15 +1,19 @@
 import { useState } from "react";
 import type { BuiltTx } from "@meshsdk/core";
-import { TUSD_NAME_HEX } from "mi-proyecto-off-chain";
+import { TUSD_NAME_HEX, type PlatformFeeBreakdown } from "mi-proyecto-off-chain";
 
 import type { AppCtx } from "../App";
 import { nowForLowerBound } from "../chain";
+import { buildCostSummary, contractDeposit, unitOf } from "../costSummary";
 import { formatAsset, formatDate, formatDuration, formatUnits, ratePerSecond } from "../format";
 import { browserStorage, rememberBeneficiary } from "../memory";
 import { DEFAULT_FORM, validateCreate, type CreateForm, type FieldErrors, type ValidCreate } from "../validation";
 import { Field, Mono, Review } from "./common";
+import { CostRows } from "./CostSummary";
 
-type Pending = { value: ValidCreate; built: BuiltTx; sealNames: string[] };
+// `platformFee` is the breakdown the off-chain library returned WITH `built`:
+// the review shows exactly the fee output being signed.
+type Pending = { value: ValidCreate; built: BuiltTx; sealNames: string[]; platformFee: PlatformFeeBreakdown | null };
 
 export function CreatePanel({ ctx, onCreated }: { ctx: AppCtx; onCreated: () => void }) {
   const [form, setForm] = useState<CreateForm>(DEFAULT_FORM);
@@ -34,11 +38,11 @@ export function CreatePanel({ ctx, onCreated }: { ctx: AppCtx; onCreated: () => 
       }
       setErrors({});
       if (r.value.kind === "stream") {
-        const { built, sealNames } = await ctx.contract.createStreams(r.value.inputs);
-        setPending({ value: r.value, built, sealNames });
+        const { built, sealNames, platformFee } = await ctx.contract.createStreams(r.value.inputs);
+        setPending({ value: r.value, built, sealNames, platformFee });
       } else {
-        const { built } = await ctx.contract.createTranches(r.value.inputs);
-        setPending({ value: r.value, built, sealNames: [] });
+        const { built, platformFee } = await ctx.contract.createTranches(r.value.inputs);
+        setPending({ value: r.value, built, sealNames: [], platformFee });
       }
     } catch (e) {
       ctx.showError(e);
@@ -61,6 +65,19 @@ export function CreatePanel({ ctx, onCreated }: { ctx: AppCtx; onCreated: () => 
   }
 
   const v = pending?.value;
+  const cost =
+    pending && v
+      ? (() => {
+          const locked = { unit: unitOf(v.asset), amount: v.totalAmount };
+          return buildCostSummary({
+            fee: pending.platformFee,
+            locked,
+            networkFee: pending.built.fee,
+            deposit: contractDeposit(pending.built.outputs, [ctx.contract.streamAddress, ctx.contract.vestingAddress], locked),
+            tusdUnit: ctx.cfg.tusdUnit,
+          });
+        })()
+      : null;
   const assetName = form.asset === "ada" ? "ADA" : "tUSD";
   const disabled = ctx.busy || building;
 
@@ -145,7 +162,7 @@ export function CreatePanel({ ctx, onCreated }: { ctx: AppCtx; onCreated: () => 
       )}
 
       {pending && v && (
-        <Review title="Revisa antes de firmar" built={pending.built} busy={ctx.busy} onConfirm={confirm} onCancel={() => setPending(null)}>
+        <Review title="Revisa antes de firmar" built={pending.built} busy={ctx.busy} showNetworkFee={false} onConfirm={confirm} onCancel={() => setPending(null)}>
           <table className="kv">
             <tbody>
               <tr>
@@ -203,22 +220,7 @@ export function CreatePanel({ ctx, onCreated }: { ctx: AppCtx; onCreated: () => 
                 <th>Recuperación desde</th>
                 <td>{formatDate(v.recoveryTime)}</td>
               </tr>
-              <tr>
-                <th>Comisión de la plataforma</th>
-                <td>
-                  {ctx.cfg.fee ? (
-                    <>
-                      <b>{formatUnits(ctx.cfg.fee.lovelace)} ADA</b> a <Mono value={ctx.cfg.fee.address} head={16} tail={8} />
-                    </>
-                  ) : (
-                    "Sin comisión"
-                  )}
-                </td>
-              </tr>
-              <tr>
-                <th>Depósito mínimo</th>
-                <td className="small">Cada contrato lleva ~1-2 ADA de depósito mínimo (min-ADA), además del monto. Al cerrarse lo recibe quien lo cierra (el beneficiario en el retiro final; la empresa al cancelar o recuperar).</td>
-              </tr>
+              {cost && <CostRows summary={cost} />}
             </tbody>
           </table>
           {v.warnings.map((w) => (

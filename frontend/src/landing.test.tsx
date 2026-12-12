@@ -21,6 +21,17 @@ describe("routeFromHash", () => {
 });
 
 describe("Landing", () => {
+  it("quotes the current fee model and marks the 2 ada fee as historical", () => {
+    const text = html.replace(/<[^>]+>/g, "").replace(/&#x27;|&apos;/g, "'").replace(/\s+/g, " ");
+    expect(text).toContain("0.25% of the locked amount, shown before you sign; the ledger's min-ADA for the fee output (~1 ADA) applies");
+    expect(text).toContain("0.25% of the locked amount; the ledger's min-ADA for the fee output, ~1 ADA, applies");
+    // every mention of the old flat fee is labelled as the demo's / historical
+    for (const m of text.matchAll(/2 ada/gi)) {
+      const around = text.slice(Math.max(0, m.index! - 80), m.index! + 80);
+      expect(around).toMatch(/demo|historical|earlier/i);
+    }
+  });
+
   it("has the brand, the hero and a Launch app link to the app", () => {
     expect(html).toContain("Cauce");
     expect(html).toContain("by the second");

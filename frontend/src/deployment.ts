@@ -11,7 +11,25 @@ export const PREPROD_DEPLOYMENT = {
   tusdPolicyId: "f37c8f3c491617dd17a44e33298b469c9f12b8d26c90a1a7a60ed175",
   platformFeeAddress:
     "addr_test1qq634cmxzmfnd9q8zll727ewyf8xr6sw5fzk9eapynjsrhx66czn673hvelsjs2yle6vmkem3gusawvlvlwc7qzlcpps0j943q",
-  platformFeeLovelace: "2000000",
+  /**
+   * HISTORICAL: the flat fee the preprod demo of the README paid (2 ada).
+   * The web no longer charges it; see PLATFORM_FEE_DEFAULTS.
+   */
+  demoPlatformFeeLovelace: "2000000",
+} as const;
+
+/**
+ * The fee model the web uses today (same defaults as the off-chain library:
+ * DEFAULT_FEE_BPS / DEFAULT_FIXED_FEE_LOVELACE; a test checks they match).
+ * Kept here, free of MeshJS, so the landing page can quote it.
+ *   percent = floor(total * bps / 10_000) per asset, plus `fixedLovelace`,
+ *   topped up to the ledger's min-ADA of the fee output (~1 ada).
+ */
+export const PLATFORM_FEE_DEFAULTS = {
+  /** 25 basis points = 0.25 % of the locked amount. */
+  bps: 25,
+  /** Fixed part, lovelace. */
+  fixedLovelace: "0",
 } as const;
 
 export const EXPLORER = "https://preprod.cardanoscan.io";
@@ -40,7 +58,7 @@ export const DEMO_TXS: ReadonlyArray<{ step: string; what: string; txHash: strin
   },
   {
     step: "Create stream",
-    what: "Locks 1,000 tUSD for the worker over 60 minutes, mints the seal and pays the 2 ada platform fee.",
+    what: "Locks 1,000 tUSD for the worker over 60 minutes, mints the seal and pays the platform fee (a flat 2 ada at the time of this demo; historical, the fee is now 0.25%).",
     txHash: "7ef4fffb068579eeb5010082b04fd7db0cf66d51e41c6a4bfa0b7536fd0bbb7a",
   },
   {

@@ -568,6 +568,11 @@ table.kv th {
   font-size: 0.86rem;
   color: var(--text-2);
 }
+table.kv tr.total th,
+table.kv tr.total td {
+  border-top: 2px solid var(--text-2);
+  color: inherit;
+}
 td.live {
   font-variant-numeric: tabular-nums;
   font-weight: 650;

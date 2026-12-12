@@ -12,6 +12,7 @@ interface ImportMetaEnv {
   readonly VITE_STREAM_REFERENCE_UTXO?: string;
   readonly VITE_TUSD_POLICY_ID?: string;
   readonly VITE_PLATFORM_FEE_ADDRESS?: string;
+  readonly VITE_PLATFORM_FEE_BPS?: string;
   readonly VITE_PLATFORM_FEE_LOVELACE?: string;
 }
 interface ImportMeta {

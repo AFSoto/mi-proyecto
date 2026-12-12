@@ -120,7 +120,7 @@ export function loadEnv(
 
   let fee: PlatformFee | null;
   try {
-    fee = parsePlatformFee(own("PLATFORM_FEE_ADDRESS"), own("PLATFORM_FEE_LOVELACE"), networkId);
+    fee = parsePlatformFee(own("PLATFORM_FEE_ADDRESS"), own("PLATFORM_FEE_BPS"), own("PLATFORM_FEE_LOVELACE"), networkId);
   } catch (e) {
     return { ok: false, missing: [(e as Error).message] };
   }

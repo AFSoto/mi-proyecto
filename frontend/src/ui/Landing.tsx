@@ -1,16 +1,21 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useRef, type CSSProperties, type ReactNode } from "react";
 
 import { DEMO_TXS, EXPLORER_ADDRESS, EXPLORER_TOKEN_POLICY, EXPLORER_TX, PREPROD_DEPLOYMENT, REPO_URL } from "../deployment";
 import { APP_HASH } from "../route";
+import { useRevealOnScroll } from "../motion";
+import { CancelSplit } from "./CancelSplit";
+import { DemoStream } from "./DemoStream";
+import { FlowCanvas } from "./FlowCanvas";
 import { Brand } from "./Logo";
 
 // Landing page of Cauce (English). Every figure on this page comes from the
 // real preprod deployment and its demo run (src/deployment.ts, README
 // "Preprod deployment"): no invented users, volumes or partners.
 
-const DEMO_TOTAL = 1000; // tUSD streamed in the preprod demo
-const DEMO_SECONDS = 60 * 60; // over 60 minutes
 const PLATFORM_FEE_ADA = Number(PREPROD_DEPLOYMENT.platformFeeLovelace) / 1_000_000;
+
+/** Stagger index for reveal-on-scroll delays (CSS var --i). */
+const st = (i: number) => ({ "--i": i }) as CSSProperties;
 
 function short(v: string, head = 10, tail = 6): string {
   return v.length <= head + tail + 1 ? v : `${v.slice(0, head)}…${v.slice(-tail)}`;
@@ -25,55 +30,8 @@ function External({ href, children, className }: { href: string; children: React
   );
 }
 
-/** Ticks at the real rate of the demo stream (1,000 tUSD / 60 min), looping. */
-function DemoStream() {
-  const [elapsed, setElapsed] = useState(0);
-  useEffect(() => {
-    const t0 = Date.now();
-    const id = setInterval(() => setElapsed(((Date.now() - t0) / 1000) % DEMO_SECONDS), 250);
-    return () => clearInterval(id);
-  }, []);
-  const earned = (DEMO_TOTAL * elapsed) / DEMO_SECONDS;
-  const pct = (100 * elapsed) / DEMO_SECONDS;
-  return (
-    <figure className="demo-card" aria-labelledby="demo-caption">
-      <div className="demo-head">
-        <span className="pill pill-live">
-          <span className="dot" aria-hidden="true" /> Streaming
-        </span>
-        <span className="demo-asset">tUSD</span>
-      </div>
-      <p className="demo-label">Earned so far</p>
-      <p className="demo-amount" aria-hidden="true">
-        {earned.toFixed(6)}
-        <span> / {DEMO_TOTAL.toLocaleString("en-US")}</span>
-      </p>
-      <div className="meter" aria-hidden="true">
-        <div style={{ width: `${pct}%` }} />
-      </div>
-      <dl className="demo-facts">
-        <div>
-          <dt>Rate</dt>
-          <dd>{(DEMO_TOTAL / DEMO_SECONDS).toFixed(6)} tUSD/s</dd>
-        </div>
-        <div>
-          <dt>Duration</dt>
-          <dd>60 min</dd>
-        </div>
-        <div>
-          <dt>Cancel early</dt>
-          <dd>Earned part to worker</dd>
-        </div>
-      </dl>
-      <figcaption id="demo-caption" className="demo-caption">
-        Illustration at the rate of the real preprod demo: 1,000 tUSD streamed over 60 minutes.
-      </figcaption>
-    </figure>
-  );
-}
-
 function Icon({ name }: { name: "clock" | "steps" | "seal" | "bound" | "ref" | "test" | "wallet" | "lock" }) {
-  const common = { fill: "none", stroke: "currentColor", strokeWidth: 1.8, strokeLinecap: "round" as const, strokeLinejoin: "round" as const };
+  const common = { fill: "none", stroke: "currentColor", strokeWidth: 1.8, strokeLinecap: "round" as const, strokeLinejoin: "round" as const, pathLength: 1 };
   const paths: Record<typeof name, ReactNode> = {
     clock: (
       <>
@@ -127,10 +85,41 @@ function Icon({ name }: { name: "clock" | "steps" | "seal" | "bound" | "ref" | "
   );
 }
 
+/** Animated icons of "How it works": drawn on reveal; the last one keeps flowing. */
+function StepIcon({ name }: { name: "connect" | "create" | "flow" }) {
+  const common = { fill: "none", stroke: "currentColor", strokeWidth: 1.8, strokeLinecap: "round" as const, strokeLinejoin: "round" as const, pathLength: 1 };
+  return (
+    <svg className={`icon step-icon step-icon-${name}`} width="24" height="24" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+      {name === "connect" && (
+        <>
+          <rect x="3" y="6.5" width="13" height="11" rx="2.5" {...common} />
+          <path d="M3 10h13M12.5 13.5h1" {...common} />
+          <path className="plug" d="M16 12h5M19 9.5v5" {...common} />
+        </>
+      )}
+      {name === "create" && (
+        <>
+          <rect x="5" y="10.5" width="14" height="9.5" rx="2" {...common} />
+          <path className="shackle" d="M8 10.5V8a4 4 0 0 1 8 0v2.5" {...common} />
+          <path d="M12 14v2.5" {...common} />
+        </>
+      )}
+      {name === "flow" && (
+        <>
+          <path className="wave" d="M3 9c3-3 6 3 9 0s6-3 9 0" {...common} />
+          <path className="wave wave-2" d="M3 15c3-3 6 3 9 0s6-3 9 0" {...common} />
+        </>
+      )}
+    </svg>
+  );
+}
+
 export function Landing() {
   const d = PREPROD_DEPLOYMENT;
+  const rootRef = useRef<HTMLDivElement>(null);
+  useRevealOnScroll(rootRef);
   return (
-    <div className="landing">
+    <div className="landing" ref={rootRef}>
       <a className="skip-link" href="#main">
         Skip to content
       </a>
@@ -151,8 +140,9 @@ export function Landing() {
 
       <main id="main">
         <section className="hero" id="top">
+          <FlowCanvas />
           <div className="container hero-grid">
-            <div>
+            <div className="hero-copy">
               <p className="eyebrow">Payment streams on Cardano · live on preprod testnet</p>
               <h1>
                 Money that flows <span className="grad">by the second</span>.
@@ -162,8 +152,11 @@ export function Landing() {
                 moment; companies can stop early and only the unearned part goes back.
               </p>
               <div className="cta-row">
-                <a className="btn btn-primary" href={APP_HASH}>
+                <a className="btn btn-primary btn-cta" href={APP_HASH}>
                   Launch app
+                  <span className="btn-arrow" aria-hidden="true">
+                    →
+                  </span>
                 </a>
                 <a className="btn btn-ghost" href="#preprod">
                   See it on preprod
@@ -171,13 +164,15 @@ export function Landing() {
               </div>
               <p className="hero-note">Runs on the preprod testnet with Lace or Eternl. Test tokens only, no real money.</p>
             </div>
-            <DemoStream />
+            <div className="hero-demo">
+              <DemoStream />
+            </div>
           </div>
         </section>
 
         <section className="section" aria-labelledby="problem-title">
           <div className="container split">
-            <div className="panel">
+            <div className="panel" data-reveal="" style={st(0)}>
               <p className="kicker">The problem</p>
               <h2 id="problem-title">Paying people means trusting someone</h2>
               <p>
@@ -185,7 +180,7 @@ export function Landing() {
                 done. Token projects promise vesting schedules that live in a spreadsheet.
               </p>
             </div>
-            <div className="panel panel-accent">
+            <div className="panel panel-accent" data-reveal="" style={st(1)}>
               <p className="kicker">The solution</p>
               <h2>Let the contract keep the schedule</h2>
               <p>
@@ -198,10 +193,12 @@ export function Landing() {
 
         <section className="section section-alt" id="use-cases" aria-labelledby="use-cases-title">
           <div className="container">
-            <p className="kicker">Two use cases</p>
-            <h2 id="use-cases-title">One protocol, two ways to pay</h2>
+            <div data-reveal="">
+              <p className="kicker">Two use cases</p>
+              <h2 id="use-cases-title">One protocol, two ways to pay</h2>
+            </div>
             <div className="cards-2">
-              <article className="feature">
+              <article className="feature lift" data-reveal="" style={st(0)}>
                 <Icon name="clock" />
                 <h3>Pay by the second</h3>
                 <p className="feature-for">For freelancers, contractors and employees</p>
@@ -212,7 +209,7 @@ export function Landing() {
                   <li>Pay in ADA or in a stable test token (tUSD).</li>
                 </ul>
               </article>
-              <article className="feature">
+              <article className="feature lift" data-reveal="" style={st(1)}>
                 <Icon name="steps" />
                 <h3>Vesting in tranches</h3>
                 <p className="feature-for">For projects with their own token</p>
@@ -227,32 +224,56 @@ export function Landing() {
           </div>
         </section>
 
-        <section className="section" id="how" aria-labelledby="how-title">
+        <section className="section" id="early-cancel" aria-labelledby="split-title">
           <div className="container">
-            <p className="kicker">How it works</p>
-            <h2 id="how-title">Three steps, all signed by your own wallet</h2>
+            <div data-reveal="">
+              <p className="kicker">Early cancel, settled on-chain</p>
+              <h2 id="split-title">When a company stops early, nobody argues about the math</h2>
+              <p className="section-lead">
+                The validator splits the locked amount at the moment of the cancel: what the worker earned goes to the worker, the rest goes back.
+              </p>
+            </div>
+            <CancelSplit />
+          </div>
+        </section>
+
+        <section className="section section-alt" id="how" aria-labelledby="how-title">
+          <div className="container">
+            <div data-reveal="">
+              <p className="kicker">How it works</p>
+              <h2 id="how-title">Three steps, all signed by your own wallet</h2>
+            </div>
             <ol className="steps">
-              <li>
-                <span className="step-n" aria-hidden="true">
-                  1
-                </span>
+              <li className="lift" data-reveal="" style={st(0)}>
+                <div className="step-top">
+                  <span className="step-n" aria-hidden="true">
+                    1
+                  </span>
+                  <StepIcon name="connect" />
+                </div>
                 <h3>Connect a wallet</h3>
                 <p>Use Lace or Eternl (CIP-30) set to preprod. The app checks the network before anything is built.</p>
               </li>
-              <li>
-                <span className="step-n" aria-hidden="true">
-                  2
-                </span>
+              <li className="lift" data-reveal="" style={st(1)}>
+                <div className="step-top">
+                  <span className="step-n" aria-hidden="true">
+                    2
+                  </span>
+                  <StepIcon name="create" />
+                </div>
                 <h3>Create the stream</h3>
                 <p>
                   Choose the beneficiary, amount, asset and dates. You see the full summary, the {PLATFORM_FEE_ADA} ada platform fee and the
                   network fee before signing.
                 </p>
               </li>
-              <li>
-                <span className="step-n" aria-hidden="true">
-                  3
-                </span>
+              <li className="lift" data-reveal="" style={st(2)}>
+                <div className="step-top">
+                  <span className="step-n" aria-hidden="true">
+                    3
+                  </span>
+                  <StepIcon name="flow" />
+                </div>
                 <h3>Watch it flow</h3>
                 <p>The worker sees earnings rise live and withdraws at any time. The company follows the status and can cancel early.</p>
               </li>
@@ -262,10 +283,12 @@ export function Landing() {
 
         <section className="section section-dark" id="security" aria-labelledby="security-title">
           <div className="container">
-            <p className="kicker">Security</p>
-            <h2 id="security-title">Designed so the chain does the checking</h2>
+            <div data-reveal="">
+              <p className="kicker">Security</p>
+              <h2 id="security-title">Designed so the chain does the checking</h2>
+            </div>
             <div className="cards-3">
-              <article className="sec">
+              <article className="sec lift" data-reveal="" style={st(0)}>
                 <Icon name="seal" />
                 <h3>Seal token</h3>
                 <p>
@@ -273,7 +296,7 @@ export function Landing() {
                   datum. Claims and early cancels refuse any UTxO without it, so a fake stream is never treated as real.
                 </p>
               </article>
-              <article className="sec">
+              <article className="sec lift" data-reveal="" style={st(1)}>
                 <Icon name="bound" />
                 <h3>Early cancel at the upper bound</h3>
                 <p>
@@ -281,7 +304,7 @@ export function Landing() {
                   latest moment the transaction can land. The worker is never paid for less time than has passed.
                 </p>
               </article>
-              <article className="sec">
+              <article className="sec lift" data-reveal="" style={st(2)}>
                 <Icon name="ref" />
                 <h3>Reference script</h3>
                 <p>
@@ -289,7 +312,7 @@ export function Landing() {
                   to it, which keeps them small and cheap.
                 </p>
               </article>
-              <article className="sec">
+              <article className="sec lift" data-reveal="" style={st(0)}>
                 <Icon name="test" />
                 <h3>Tested on a devnet</h3>
                 <p>
@@ -297,12 +320,12 @@ export function Landing() {
                   cancel that underpays the worker, which the node rejects.
                 </p>
               </article>
-              <article className="sec">
+              <article className="sec lift" data-reveal="" style={st(1)}>
                 <Icon name="wallet" />
                 <h3>Your keys stay in your wallet</h3>
                 <p>The web never asks for a seed phrase. It builds the transaction, and your wallet shows it to you before you sign.</p>
               </article>
-              <article className="sec">
+              <article className="sec lift" data-reveal="" style={st(2)}>
                 <Icon name="lock" />
                 <h3>Strict web</h3>
                 <p>A Content-Security-Policy allows only this site's own scripts and the Blockfrost preprod API. No third-party trackers or fonts.</p>
@@ -313,14 +336,16 @@ export function Landing() {
 
         <section className="section" id="preprod" aria-labelledby="preprod-title">
           <div className="container">
-            <p className="kicker">
-              <span className="dot dot-inline" aria-hidden="true" /> Live on preprod
-            </p>
-            <h2 id="preprod-title">Deployed and exercised on Cardano preprod</h2>
-            <p className="section-lead">Every value below is public and can be checked on the explorer.</p>
+            <div data-reveal="">
+              <p className="kicker">
+                <span className="dot dot-inline" aria-hidden="true" /> Live on preprod
+              </p>
+              <h2 id="preprod-title">Deployed and exercised on Cardano preprod</h2>
+              <p className="section-lead">Every value below is public and can be checked on the explorer.</p>
+            </div>
 
             <div className="deploy-grid">
-              <dl className="deploy">
+              <dl className="deploy" data-reveal="">
                 <div>
                   <dt>Network</dt>
                   <dd>preprod (network id {d.networkId})</dd>
@@ -355,12 +380,12 @@ export function Landing() {
                 </div>
               </dl>
 
-              <div>
+              <div data-reveal="" style={st(1)}>
                 <h3 className="timeline-title">End-to-end demo run</h3>
                 <p className="muted small">Two wallets, company and worker: 1,000 tUSD over 60 minutes, a partial claim, then an early cancel.</p>
                 <ol className="timeline">
                   {DEMO_TXS.map((t, i) => (
-                    <li key={t.txHash}>
+                    <li key={t.txHash} style={st(i)}>
                       <div className="timeline-head">
                         <span className="timeline-n">{i + 1}</span>
                         <b>{t.step}</b>
@@ -378,7 +403,7 @@ export function Landing() {
         </section>
 
         <section className="section cta-final">
-          <div className="container cta-box">
+          <div className="container cta-box" data-reveal="">
             <h2>Try it with a preprod wallet</h2>
             <p>Get free test ada from the Cardano faucet, connect Lace or Eternl and create your first stream.</p>
             <div className="cta-row center">

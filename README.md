@@ -8,7 +8,7 @@ The same platform creates **vesting tranches** for a project's team and investor
 
 > Built for the Cardano DevX Hackathon (December 2026). Scaffolded with [`cardano-init`](https://github.com/input-output-hk/cardano-init) (first commit `c711359`), deployed on **Cardano preprod**.
 
-**Pitch deck:** [`pitch/Cauce-pitch.pdf`](pitch/Cauce-pitch.pdf) (10 pages, including the business model and an illustrative revenue scenario; source in [`pitch/pitch.html`](pitch/pitch.html)).
+**Pitch deck:** [`Cauce Pitch.pdf`](Cauce%20Pitch.pdf) (10 pages, including the business model and illustrative revenue scenarios).
 
 ## Team
 
